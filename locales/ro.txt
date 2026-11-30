@@ -922,6 +922,7 @@ ui.quality=Calitate:
 ui.patch=Petec:
 ui.paint_to_preview_then_release_to_run_inpaint=Pictați pentru a previzualiza, apoi eliberați pentru a rula inpaint.
 ui.compare=Comparați
+ctx.wand_compare_help=Cum sunt comparate culorile pixelilor cu cea a pixelului pe care ați făcut clic.
 ui.connectivity=Conectivitate
 ui.click_to_open_colors=Faceți clic pentru a deschide Culori
 ui.adjustments=AJUSTĂRI

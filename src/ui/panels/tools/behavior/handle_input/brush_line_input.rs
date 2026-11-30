@@ -327,8 +327,7 @@ impl ToolsPanel {
 
                         // Mirror mode: generate mirrored positions for drawing
                         let mirror = canvas_state.mirror_mode;
-                        let mw = canvas_state.width;
-                        let mh = canvas_state.height;
+                        let axes = canvas_state.mirror_axis_positions();
 
                         let mut last_motion = self.brush_motion[0].last;
                         let mut distance = 0.;
@@ -343,10 +342,11 @@ impl ToolsPanel {
                         self.brush_speed = (speed / (speed + 12.)).clamp(0., 1.);
                         for &pos in &smoothed_positions {
                             // Generate all positions (original + mirrored)
-                            let positions_to_draw = mirror.mirror_positions(pos.0, pos.1, mw, mh);
+                            let positions_to_draw = mirror.positions_about(pos.0, pos.1, axes);
 
                             // Also mirror the start position for line drawing
-                            let start_precise = self.tool_state.last_precise_pos;
+                            let starts = self.tool_state.last_precise_pos
+                                .map(|start| mirror.positions_about(start.x, start.y, axes));
 
                             for (arm, &mpos) in positions_to_draw.iter().enumerate() {
                                 self.brush_motion_arm = arm;
@@ -361,18 +361,8 @@ impl ToolsPanel {
                                         secondary_color_f32,
                                     )
                                 } else if self.active_tool == Tool::Pencil {
-                                    if let Some(start_p) = start_precise {
-                                        let start_mirrors =
-                                            mirror.mirror_positions(start_p.x, start_p.y, mw, mh);
-                                        let arm_idx = positions_to_draw
-                                            .iter()
-                                            .position(|p| *p == mpos)
-                                            .unwrap_or(0);
-                                        let start_m = if arm_idx < start_mirrors.len {
-                                            start_mirrors.data[arm_idx]
-                                        } else {
-                                            (start_p.x, start_p.y)
-                                        };
+                                    if let Some(starts) = &starts {
+                                        let start_m = starts.data[arm];
                                         self.draw_pixel_line_and_get_bounds(
                                             canvas_state,
                                             start_m,
@@ -390,19 +380,8 @@ impl ToolsPanel {
                                             secondary_color_f32,
                                         )
                                     }
-                                } else if let Some(start_p) = start_precise {
-                                    // Mirror the start point to match this arm
-                                    let start_mirrors =
-                                        mirror.mirror_positions(start_p.x, start_p.y, mw, mh);
-                                    let arm_idx = positions_to_draw
-                                        .iter()
-                                        .position(|p| *p == mpos)
-                                        .unwrap_or(0);
-                                    let start_m = if arm_idx < start_mirrors.len {
-                                        start_mirrors.data[arm_idx]
-                                    } else {
-                                        (start_p.x, start_p.y)
-                                    };
+                                } else if let Some(starts) = &starts {
+                                    let start_m = starts.data[arm];
                                     self.draw_line_and_get_bounds(
                                         canvas_state,
                                         start_m,

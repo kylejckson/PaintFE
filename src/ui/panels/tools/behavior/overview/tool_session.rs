@@ -87,12 +87,11 @@ impl ToolsPanel {
         }
 
         let mirror = canvas_state.mirror_mode;
-        let mw = canvas_state.width;
-        let mh = canvas_state.height;
+        let axes = canvas_state.mirror_axis_positions();
         let start_f = (last.0 as f32, last.1 as f32);
         let end_f = (current.0 as f32, current.1 as f32);
-        let start_mirrors = mirror.mirror_positions(start_f.0, start_f.1, mw, mh);
-        let end_mirrors = mirror.mirror_positions(end_f.0, end_f.1, mw, mh);
+        let start_mirrors = mirror.positions_about(start_f.0, start_f.1, axes);
+        let end_mirrors = mirror.positions_about(end_f.0, end_f.1, axes);
         self.brush_sweeps = [None; 4];
         self.brush_travel = [0.; 4];
         self.brush_motion = Default::default();

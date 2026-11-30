@@ -30,23 +30,27 @@ impl MirrorMode {
     /// Always includes the original position first.
     /// Uses ArrayVec-style inline storage (no heap allocation).
     pub fn mirror_positions(self, x: f32, y: f32, w: u32, h: u32) -> MirrorPositions {
-        let wf = w as f32 - 1.0;
-        let hf = h as f32 - 1.0;
+        self.positions_about(x, y, (w.saturating_sub(1) as f32 * 0.5, h.saturating_sub(1) as f32 * 0.5))
+    }
+
+    pub(crate) fn positions_about(self, x: f32, y: f32, axes: (f32, f32)) -> MirrorPositions {
+        let reflected_x = axes.0 * 2.0 - x;
+        let reflected_y = axes.1 * 2.0 - y;
         match self {
             MirrorMode::None => MirrorPositions {
                 data: [(x, y), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0)],
                 len: 1,
             },
             MirrorMode::Horizontal => MirrorPositions {
-                data: [(x, y), (wf - x, y), (0.0, 0.0), (0.0, 0.0)],
+                data: [(x, y), (reflected_x, y), (0.0, 0.0), (0.0, 0.0)],
                 len: 2,
             },
             MirrorMode::Vertical => MirrorPositions {
-                data: [(x, y), (x, hf - y), (0.0, 0.0), (0.0, 0.0)],
+                data: [(x, y), (x, reflected_y), (0.0, 0.0), (0.0, 0.0)],
                 len: 2,
             },
             MirrorMode::Quarters => MirrorPositions {
-                data: [(x, y), (wf - x, y), (x, hf - y), (wf - x, hf - y)],
+                data: [(x, y), (reflected_x, y), (x, reflected_y), (reflected_x, reflected_y)],
                 len: 4,
             },
         }

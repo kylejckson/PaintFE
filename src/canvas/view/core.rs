@@ -1363,9 +1363,15 @@ impl Canvas {
         }
 
         // Draw mirror axis overlay
+        let mirror_input = self.interact_mirror_handles(
+            ui, &painter, image_rect, canvas_rect, state,
+            modal_open || pointer_over_blocking_ui || ui_blocks_canvas_input
+                || egui::Popup::is_any_open(ui.ctx()),
+        );
         if state.mirror_mode.is_active() {
             self.draw_mirror_overlay(&painter, image_rect, state, render_rect);
         }
+        let ui_blocks_canvas_input = ui_blocks_canvas_input || mirror_input;
 
         // ====================================================================
         // SELECTION OVERLAY  (above layers, below tool cursor)

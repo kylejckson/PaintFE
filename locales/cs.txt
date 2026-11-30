@@ -922,6 +922,7 @@ ui.quality=Kvalita:
 ui.patch=Záplata:
 ui.paint_to_preview_then_release_to_run_inpaint=Malovat pro náhled, poté uvolněním spustit inpaint.
 ui.compare=Srovnej
+ctx.wand_compare_help=Jak se barvy pixelů porovnávají s barvou pixelu, na který kliknete.
 ui.connectivity=Konektivita
 ui.click_to_open_colors=Kliknutím otevřete Barvy
 ui.adjustments=ÚPRAVY

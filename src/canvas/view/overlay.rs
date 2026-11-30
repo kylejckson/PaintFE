@@ -400,6 +400,122 @@ impl Canvas {
     // MIRROR AXIS OVERLAY  – dashed symmetry lines
     // ========================================================================
 
+    fn interact_mirror_handles(
+        &self,
+        ui: &egui::Ui,
+        painter: &egui::Painter,
+        image: Rect,
+        viewport: Rect,
+        state: &mut CanvasState,
+        blocked: bool,
+    ) -> bool {
+        #[derive(Clone, Copy)]
+        struct Drag {
+            owner: Option<uuid::Uuid>,
+            axis: usize,
+            previous: Option<f32>,
+            press: Pos2,
+            moved: bool,
+        }
+
+        let ctx = ui.ctx();
+        let id = ui.id().with("mirror_axis_drag");
+        let mut drag = ctx.data(|data| data.get_temp::<Drag>(id));
+        let owner = state.layers.first().map(|layer| layer.runtime_id);
+        let visible = image.intersect(viewport);
+        if !state.mirror_mode.is_active() || visible.width() < 24.0 || visible.height() < 24.0
+            || drag.is_some_and(|d| d.owner != owner)
+        {
+            ctx.data_mut(|data| data.remove::<Drag>(id));
+            return false;
+        }
+
+        let (x, y) = state.mirror_axis_positions();
+        let handles = [
+            (state.mirror_mode != MirrorMode::Vertical, image.left() + x * self.zoom),
+            (state.mirror_mode != MirrorMode::Horizontal, image.top() + y * self.zoom),
+        ];
+        let shelf = ctx.data(|data| data.get_temp::<Rect>(egui::Id::new("paintfe_tool_shelf_rect")));
+        let on_canvas = |pos| {
+            shelf.is_none_or(|rect| !rect.expand(14.0).contains(pos))
+                && ctx.layer_id_at(pos).is_none_or(|layer| layer == ui.layer_id())
+        };
+        let centres: [Option<Pos2>; 2] = std::array::from_fn(|axis| {
+            let (enabled, at) = handles[axis];
+            if !enabled {
+                return None;
+            }
+            let extent = if axis == 0 { visible.height() } else { visible.width() };
+            (0..((extent - 24.0) / 12.0) as usize + 1)
+                .map(|step| {
+                    let offset = 12.0 + step as f32 * 12.0;
+                    if axis == 0 { Pos2::new(at, visible.top() + offset) }
+                    else { Pos2::new(visible.left() + offset, at) }
+                })
+                .find(|pos| visible.contains(*pos) && on_canvas(*pos))
+        });
+        let hit = |pos: Pos2| centres.iter().position(|centre| centre.is_some_and(|p| p.distance_sq(pos) <= 10.0 * 10.0));
+        let (press, release, pointer, down, double, cancel) = ui.input(|input| {
+            let point = |pressed| input.events.iter().find_map(|event| match event {
+                egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: down, .. }
+                    if *down == pressed => Some(*pos),
+                _ => None,
+            });
+            (point(true), point(false), input.pointer.interact_pos(), input.pointer.primary_down(),
+                input.pointer.button_double_clicked(egui::PointerButton::Primary),
+                !input.focused || input.key_pressed(egui::Key::Escape))
+        });
+
+        // Hit-test the actual press, including when press, movement and release share a frame.
+        if drag.is_none() && !blocked
+            && let Some(pos) = press
+            && let Some(axis) = hit(pos)
+        {
+            drag = Some(Drag { owner, axis, previous: state.mirror_axes[axis], press: pos, moved: false });
+        }
+        let hovered = (!blocked && !down).then(|| pointer.and_then(hit)).flatten();
+        let captured = drag.is_some();
+        if let Some(mut active) = drag {
+            if let Some(pos) = release.or(pointer) {
+                active.moved |= active.press.distance_sq(pos) > 4.0;
+                if cancel {
+                    state.mirror_axes[active.axis] = active.previous;
+                } else if double && release.is_some() && !active.moved {
+                    state.mirror_axes[active.axis] = None;
+                } else if active.moved {
+                    let (delta, origin, extent) = if active.axis == 0 {
+                        (pos.x, image.left(), state.width)
+                    } else {
+                        (pos.y, image.top(), state.height)
+                    };
+                    let position = ((delta - origin) / self.zoom * 2.0).round() * 0.5;
+                    state.mirror_axes[active.axis] = Some(position.clamp(0.0, extent.saturating_sub(1) as f32));
+                }
+                ctx.request_repaint();
+            }
+            drag = (down && release.is_none() && !cancel).then_some(active);
+        }
+        ctx.data_mut(|data| {
+            if let Some(value) = drag { data.insert_temp(id, value); }
+            else { data.remove::<Drag>(id); }
+        });
+        if captured || hovered.is_some() {
+            ctx.set_cursor_icon(if drag.is_some() { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab });
+        }
+        for (axis, centre) in centres.into_iter().enumerate() {
+            if let Some(centre) = centre {
+                let colour = if hovered == Some(axis) || drag.is_some_and(|d| d.axis == axis) {
+                    ui.visuals().selection.stroke.color
+                } else {
+                    ui.visuals().widgets.inactive.fg_stroke.color
+                };
+                painter.circle(centre, 6.0, ui.visuals().panel_fill, egui::Stroke::new(1.4, colour));
+                painter.circle_filled(centre, 1.8, colour);
+            }
+        }
+        captured || hovered.is_some()
+    }
+
     fn draw_mirror_overlay(
         &self,
         painter: &egui::Painter,
@@ -412,8 +528,7 @@ impl Canvas {
             return;
         }
 
-        let w = state.width as f32;
-        let h = state.height as f32;
+        let (axis_x, axis_y) = state.mirror_axis_positions();
 
         // Mirror axis colors — cyan/magenta for high contrast on any content
         let outline_color = Color32::from_rgba_premultiplied(0, 0, 0, 140);
@@ -471,14 +586,14 @@ impl Canvas {
 
         match state.mirror_mode {
             MirrorMode::Horizontal => {
-                draw_dashed_v((w - 1.0) * 0.5, line_color_h);
+                draw_dashed_v(axis_x, line_color_h);
             }
             MirrorMode::Vertical => {
-                draw_dashed_h((h - 1.0) * 0.5, line_color_v);
+                draw_dashed_h(axis_y, line_color_v);
             }
             MirrorMode::Quarters => {
-                draw_dashed_v((w - 1.0) * 0.5, line_color_h);
-                draw_dashed_h((h - 1.0) * 0.5, line_color_v);
+                draw_dashed_v(axis_x, line_color_h);
+                draw_dashed_h(axis_y, line_color_v);
             }
             MirrorMode::None => {}
         }

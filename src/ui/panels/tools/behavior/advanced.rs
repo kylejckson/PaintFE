@@ -547,7 +547,7 @@ impl ToolsPanel {
     fn show_color_remover_options(&mut self, ui: &mut egui::Ui) {
         ui.label(t!("ctx.tolerance"));
         if let Some(new_val) =
-            Self::tolerance_slider(ui, "cr_tol", self.color_remover_state.tolerance)
+            Self::tolerance_slider(ui, "cr_tol", self.color_remover_state.tolerance, 5.0)
         {
             self.color_remover_state.tolerance = new_val;
         }

@@ -297,6 +297,9 @@ impl PaintFEApp {
             .movable(false)
             .show(ctx, &mut show_shelf);
         self.remember_ui_cursor_rect(shelf_ui_rect);
+        ctx.data_mut(|data| {
+            data.insert_temp(egui::Id::new("paintfe_tool_shelf_rect"), shelf_ui_rect);
+        });
         if start_straighten {
             self.start_straighten();
         }
@@ -376,6 +379,9 @@ impl PaintFEApp {
         }
 
         // Process pending selection modification from context bar
+        if self.tools_panel.pending_sel_modify.is_some() {
+            self.finish_magic_wand_selection();
+        }
         if let Some(op) = self.tools_panel.pending_sel_modify.take()
             && let Some(project) = self.active_project_mut()
             && project.canvas_state.has_selection()

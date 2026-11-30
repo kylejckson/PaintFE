@@ -922,6 +922,7 @@ ui.quality=Kwaliteit:
 ui.patch=Patch:
 ui.paint_to_preview_then_release_to_run_inpaint=Verf om een voorbeeld te bekijken en laat vervolgens los om inpaint uit te voeren.
 ui.compare=Vergelijk
+ctx.wand_compare_help=Hoe pixelkleuren worden vergeleken met de kleur van de aangeklikte pixel.
 ui.connectivity=Connectiviteit
 ui.click_to_open_colors=Klik om Kleuren te openen
 ui.adjustments=AANPASSINGEN

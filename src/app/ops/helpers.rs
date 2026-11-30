@@ -8,6 +8,7 @@ impl PaintFEApp {
         }
         self.active_project().is_some_and(|p| p.history.can_undo())
             || self.paste_overlay.is_some()
+            || self.tools_panel.magic_wand_has_session()
             || self.tools_panel.has_active_tool_preview()
             || (self.settings.undo_tool_adjustments && self.tools_panel.can_undo_adjustment())
     }
@@ -47,6 +48,7 @@ impl PaintFEApp {
             }
         }
         self.finish_pending_paint_stroke();
+        self.finish_magic_wand_selection();
         self.commit_pending_tool_history();
         self.cancel_straighten();
         if self.paste_overlay.is_some() {
@@ -62,6 +64,7 @@ impl PaintFEApp {
     }
 
     pub(crate) fn perform_redo(&mut self) {
+        self.finish_magic_wand_selection();
         self.tools_panel.cancel_pending_deformation_commit();
         if self.settings.undo_tool_adjustments {
             if self.tools_panel.active_tool == crate::components::tools::Tool::Liquify
@@ -658,6 +661,16 @@ impl PaintFEApp {
         self.commit_pending_tool_history();
     }
 
+    fn finish_magic_wand_selection(&mut self) {
+        if !self.tools_panel.magic_wand_has_session() {
+            return;
+        }
+        if let Some(project) = self.projects.get_mut(self.active_project_index) {
+            self.tools_panel.finalize_magic_wand_session(&mut project.canvas_state);
+            self.commit_pending_tool_history();
+        }
+    }
+
     fn commit_pending_tool_history(&mut self) {
         let pending_cmds: Vec<_> = self
             .tools_panel
@@ -736,6 +749,7 @@ impl PaintFEApp {
 
     fn select_all_canvas(&mut self) {
         self.finish_pending_paint_stroke();
+        self.finish_magic_wand_selection();
         let secondary = self.colors_panel.get_secondary_color_f32();
         let project_idx = self.active_project_index;
 

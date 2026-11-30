@@ -6,6 +6,16 @@ The format is loosely based on [Keep a Changelog](https://keepachangelog.com/en/
 
 ---
 
+## [1.5.6] - 2026-11-30
+
+- Keep the editor responsive while Magic Wand calculates a selection on desktop.
+- Adjust Magic Wand settings after clicking a pixel and reset Tolerance to 50%.
+- Drag Mirror axes to move them or double-click a handle to return it to centre.
+
+Magic Wand now explains the Compare options in a tooltip and only subtracts from an existing selection. Mirror axis positions are kept separately for each open document.
+
+Related to issues 261 and 262.
+
 ## [1.5.5] - 2026-11-26
 
 - Expand and Contract selections faster, especially at larger radii.

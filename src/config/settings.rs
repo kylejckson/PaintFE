@@ -618,7 +618,7 @@ impl Default for AppSettings {
             persisted_fill_tolerance: 5.0,
             persisted_fill_anti_aliased: true,
             persisted_fill_global: false,
-            persisted_wand_tolerance: 5.0,
+            persisted_wand_tolerance: crate::components::tools::DEFAULT_WAND_TOLERANCE,
             persisted_wand_anti_aliased: true,
             persisted_wand_global: false,
             persisted_color_remover_tolerance: 5.0,
@@ -2439,7 +2439,7 @@ impl AppSettings {
                     s.persisted_fill_global = val == "true";
                 }
                 "persisted_wand_tolerance" => {
-                    s.persisted_wand_tolerance = val.parse().unwrap_or(5.0);
+                    s.persisted_wand_tolerance = val.parse().unwrap_or(crate::components::tools::DEFAULT_WAND_TOLERANCE);
                 }
                 "persisted_wand_anti_aliased" => {
                     s.persisted_wand_anti_aliased = val == "true";

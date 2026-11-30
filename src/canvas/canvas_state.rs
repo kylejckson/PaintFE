@@ -29,6 +29,7 @@ pub struct CanvasState {
     pub resolution: Option<crate::io::resolution::Resolution>,
     pub show_guidelines: bool, // Toggle for center/thirds guidelines overlay
     pub mirror_mode: MirrorMode, // Symmetry mirror mode
+    pub(crate) mirror_axes: [Option<f32>; 2],
     pub show_wrap_preview: bool, // Toggle for 4-side seamless edge preview
     pub preview_layer: Option<TiledImage>, // For non-destructive tool previews (e.g., Bézier curves)
     pub preview_blend_mode: BlendMode,     // Blend mode for the preview layer
@@ -174,6 +175,7 @@ impl CanvasState {
             resolution: None,
             show_guidelines: false, // Disabled by default
             mirror_mode: MirrorMode::None,
+            mirror_axes: [None; 2],
             show_wrap_preview: false,
             preview_layer: None,
             preview_blend_mode: BlendMode::Normal,
@@ -297,6 +299,14 @@ impl CanvasState {
         });
     }
 
+    pub(crate) fn mirror_axis_positions(&self) -> (f32, f32) {
+        let axis = |index: usize, size: u32| {
+            let last = size.saturating_sub(1) as f32;
+            self.mirror_axes[index].unwrap_or(last * 0.5).clamp(0.0, last)
+        };
+        (axis(0, self.width), axis(1, self.height))
+    }
+
     /// Mirror all populated pixels in the preview layer according to the
     /// current mirror mode.  Called after generating preview content for
     /// tools like Fill, Text, Shapes, Gradient, etc.
@@ -309,6 +319,7 @@ impl CanvasState {
         let w = self.width;
         let h = self.height;
 
+        let axes = self.mirror_axis_positions();
         let preview = self.preview_layer.as_mut()?;
 
         // Collect all existing non-empty pixels from populated chunks
@@ -339,11 +350,12 @@ impl CanvasState {
         // Write mirrored pixels (skip arm 0 which is the original)
         for (_cx, _cy, pixels) in &chunk_data {
             for &(gx, gy, px) in pixels {
-                let mirrors = mode.mirror_positions_u32(gx, gy, w, h);
+                let mirrors = mode.positions_about(gx as f32, gy as f32, axes);
                 // Start from arm 1 to skip the original position
                 for i in 1..mirrors.len {
                     let (mx, my) = mirrors.data[i];
-                    if mx < w && my < h {
+                    if mx >= 0.0 && my >= 0.0 && mx < w as f32 && my < h as f32 {
+                        let (mx, my) = (mx as u32, my as u32);
                         // Use max-alpha stamping to avoid double-writes at the center axis
                         let existing = preview.get_pixel(mx, my);
                         if px[3] > existing[3] {

@@ -922,6 +922,7 @@ ui.quality=Minőség:
 ui.patch=Javítás:
 ui.paint_to_preview_then_release_to_run_inpaint=Paint az előnézethez, majd engedje el az inpaint futtatásához.
 ui.compare=Hasonlítsa össze
+ctx.wand_compare_help=Hogyan hasonlítja össze a képpontok színét a kattintott képpont színével.
 ui.connectivity=Szomszédság
 ui.click_to_open_colors=Kattintson a Colors megnyitásához
 ui.adjustments=BEÁLLÍTÁSOK

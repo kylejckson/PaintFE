@@ -289,6 +289,40 @@ fn primary_at(pos: egui::Pos2, pressed: bool) -> egui::Event {
 }
 
 #[test]
+fn mirror_handle_drag_changes_axis_without_creating_a_stroke() {
+    let mut app = app();
+    let ctx = context();
+    app.projects[0].canvas_state.mirror_mode = crate::canvas::MirrorMode::Horizontal;
+    app.canvas.set_view_state(8.0, egui::Vec2::ZERO);
+    for _ in 0..3 {
+        editor_frame(&mut app, &ctx, vec![]);
+    }
+    let image = app.canvas.last_image_rect.unwrap();
+    let visible = image.intersect(app.canvas.last_canvas_rect.unwrap());
+    let axis = app.projects[0].canvas_state.mirror_axis_positions().0;
+    let start = egui::pos2(image.left() + axis * 8.0, visible.top() + 12.0);
+    let end = start + egui::vec2(24.0, 0.0);
+    let before = app.projects[0].canvas_state.layers[0].pixels.to_rgba_image();
+    let history = app.projects[0].history.undo_count();
+    editor_frame(
+        &mut app,
+        &ctx,
+        vec![
+            egui::Event::PointerMoved(start),
+            primary_at(start, true),
+            egui::Event::PointerMoved(end),
+            primary_at(end, false),
+        ],
+    );
+    let state = &app.projects[0].canvas_state;
+    let axes = state.mirror_axis_positions();
+    assert_eq!(axes.0, axis + 3.0);
+    assert_eq!(state.layers[0].pixels.to_rgba_image(), before);
+    assert_eq!(app.projects[0].history.undo_count(), history);
+    assert_eq!(state.mirror_mode.positions_about(12.0, 10.0, axes).data[1], (2.0 * axes.0 - 12.0, 10.0));
+}
+
+#[test]
 fn lasso_empty_gestures_leave_history_and_subtracting_from_select_all_undoes_cleanly() {
     use crate::canvas::SelectionMode;
     use crate::components::tools::Tool;

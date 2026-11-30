@@ -716,6 +716,7 @@ impl PaintFEApp {
     fn switch_to_project(&mut self, index: usize) {
         if index < self.projects.len() && index != self.active_project_index {
             self.finish_pending_line_edit();
+            self.finish_magic_wand_selection();
             self.persist_active_project_view();
             // Commit any active paste overlay before switching tabs.
             // The overlay belongs to the current project's canvas — switching

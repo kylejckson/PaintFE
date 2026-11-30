@@ -674,7 +674,7 @@ pub fn parse_selection_aspect_ratio(
 
 #[derive(Clone, Debug)]
 struct FlatLayerCache {
-    layer_index: usize,
+    layer_id: uuid::Uuid,
     gpu_generation: u64,
     width: u32,
     height: u32,
@@ -703,30 +703,11 @@ struct MagicWandOperation {
     target_color: Rgba<u8>,
     combine_mode: SelectionMode,
     scope: MagicWandScope,
-    distance_mode: WandDistanceMode,
-    connectivity: FloodConnectivity,
-    region_index: ThresholdRegionIndex,
+    region_index: Option<ThresholdRegionIndex>,
 }
 
-#[derive(Clone, Debug)]
-struct PendingMagicWandOperation {
-    request_id: u64,
-    start_x: u32,
-    start_y: u32,
-    target_color: Rgba<u8>,
-    combine_mode: SelectionMode,
-    scope: MagicWandScope,
-    distance_mode: WandDistanceMode,
-    connectivity: FloodConnectivity,
-}
-
-/// Async distance map result delivered from rayon background thread.
-enum MagicWandAsyncResult {
-    Ready {
-        request_id: u64,
-        index: ThresholdRegionIndex,
-    },
-}
+type WandSource = (uuid::Uuid, u64, u32, u32);
+type WandJob = (usize, WandDistanceMode, FloodConnectivity, std::sync::mpsc::Receiver<(ThresholdRegionIndex, FlatLayerCache)>);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WandDistanceMode {
@@ -845,6 +826,8 @@ impl ThresholdRegionIndex {
     }
 }
 
+pub(crate) const DEFAULT_WAND_TOLERANCE: f32 = 50.0;
+
 /// State for Magic Wand tool (color-based selection)
 #[derive(Debug)]
 pub struct MagicWandState {
@@ -853,18 +836,16 @@ pub struct MagicWandState {
     pub distance_mode: WandDistanceMode,
     pub connectivity: FloodConnectivity,
     pub global_select: bool,
-    pub session_before_mask: Option<GrayImage>,
+    session_before: Option<(Option<GrayImage>, bool)>,
+    source: Option<WandSource>,
     operations: Vec<MagicWandOperation>,
-    pending_operation: Option<PendingMagicWandOperation>,
-    /// Tracks the last tolerance + anti-alias that was applied, to skip no-op updates.
     pub last_applied_tolerance: f32,
     pub last_applied_aa: bool,
     /// Channel receiver for async Dijkstra/global distance map computation.
-    async_rx: Option<std::sync::mpsc::Receiver<MagicWandAsyncResult>>,
+    async_job: Option<WandJob>,
     pub computing: bool,
     preview_pending: bool,
     tolerance_changed_at: Option<Instant>,
-    next_request_id: u64,
     /// Cached flat RGBA snapshot of the active layer, keyed by layer generation.
     cached_flat_rgba: Option<FlatLayerCache>,
 }
@@ -877,16 +858,15 @@ impl Clone for MagicWandState {
             distance_mode: self.distance_mode,
             connectivity: self.connectivity,
             global_select: self.global_select,
-            session_before_mask: self.session_before_mask.clone(),
-            operations: self.operations.clone(),
-            pending_operation: self.pending_operation.clone(),
-            last_applied_tolerance: self.last_applied_tolerance,
-            last_applied_aa: self.last_applied_aa,
-            async_rx: None,
+            session_before: None,
+            source: None,
+            operations: Vec::new(),
+            last_applied_tolerance: -1.0,
+            last_applied_aa: false,
+            async_job: None,
             computing: false,
             preview_pending: false,
             tolerance_changed_at: self.tolerance_changed_at,
-            next_request_id: self.next_request_id,
             cached_flat_rgba: self.cached_flat_rgba.clone(),
         }
     }
@@ -895,21 +875,20 @@ impl Clone for MagicWandState {
 impl Default for MagicWandState {
     fn default() -> Self {
         Self {
-            tolerance: 5.0,
+            tolerance: DEFAULT_WAND_TOLERANCE,
             anti_aliased: true,
             distance_mode: WandDistanceMode::Perceptual,
             connectivity: FloodConnectivity::Four,
             global_select: false,
-            session_before_mask: None,
+            session_before: None,
+            source: None,
             operations: Vec::new(),
-            pending_operation: None,
             last_applied_tolerance: -1.0,
             last_applied_aa: false,
-            async_rx: None,
+            async_job: None,
             computing: false,
             preview_pending: false,
             tolerance_changed_at: None,
-            next_request_id: 0,
             cached_flat_rgba: None,
         }
     }
@@ -2128,7 +2107,7 @@ pub struct ToolsPanel {
     /// Set each frame based on the active tool.
     pub tool_hint: String,
     active_layer_rgba_prewarm_rx: Option<std::sync::mpsc::Receiver<FlatLayerCache>>,
-    active_layer_rgba_prewarm_key: Option<(usize, u64, u32, u32)>,
+    active_layer_rgba_prewarm_key: Option<WandSource>,
     pub brush_resize_drag_binding: KeyCombo,
     temporary_picker_return: Option<Tool>,
     temporary_picker_suppressed: bool,

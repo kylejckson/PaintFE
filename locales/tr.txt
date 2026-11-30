@@ -922,6 +922,7 @@ ui.quality=Kalite:
 ui.patch=Yama:
 ui.paint_to_preview_then_release_to_run_inpaint=Önizleme için Paint yapın, ardından inpaint'i çalıştırmak için bırakın.
 ui.compare=Karşılaştır
+ctx.wand_compare_help=Piksel renklerinin tıklanan pikselin rengiyle nasıl karşılaştırıldığı.
 ui.connectivity=Bağlantı
 ui.click_to_open_colors=Renkleri açmak için tıklayın
 ui.adjustments=AYARLAR

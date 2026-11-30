@@ -922,6 +922,7 @@ ui.quality=Calidad:
 ui.patch=Parche:
 ui.paint_to_preview_then_release_to_run_inpaint=Pinte para obtener una vista previa, luego suelte para ejecutar inpaint.
 ui.compare=Comparar
+ctx.wand_compare_help=Cómo se comparan los colores con el del píxel en el que haces clic.
 ui.connectivity=Conectividad
 ui.click_to_open_colors=Haga clic para abrir Colores
 ui.adjustments=AJUSTES

@@ -1,66 +1,88 @@
 impl ToolsPanel {
-    /// Advance pending selections independently of canvas pointer ownership.
-    pub(crate) fn advance_magic_wand_preview(
-        &mut self,
-        ctx: &egui::Context,
-        canvas_state: &mut CanvasState,
-    ) {
-        if self.active_tool != Tool::MagicWand {
+    /// Keep the last complete mask visible while the new distance maps are built.
+    pub(crate) fn advance_magic_wand_preview(&mut self, ctx: &egui::Context, canvas: &mut CanvasState) {
+        if self.active_tool != Tool::MagicWand || !self.magic_wand_has_session() {
             return;
         }
-        if let Some(receiver) = &self.magic_wand_state.async_rx {
-            match receiver.try_recv() {
-                Ok(MagicWandAsyncResult::Ready { request_id, index }) => {
-                    if self
-                        .magic_wand_state
-                        .pending_operation
-                        .as_ref()
-                        .is_some_and(|pending| pending.request_id == request_id)
-                    {
-                        let pending = self.magic_wand_state.pending_operation.take().unwrap();
-                        self.magic_wand_state.operations.push(MagicWandOperation {
-                            start_x: pending.start_x,
-                            start_y: pending.start_y,
-                            target_color: pending.target_color,
-                            combine_mode: pending.combine_mode,
-                            scope: pending.scope,
-                            distance_mode: pending.distance_mode,
-                            connectivity: pending.connectivity,
-                            region_index: index,
-                        });
-                        self.magic_wand_state.async_rx = None;
-                        self.magic_wand_state.computing = false;
-                        self.magic_wand_state.last_applied_tolerance = -1.0;
-                        self.magic_wand_state.last_applied_aa = !self.magic_wand_state.anti_aliased;
-                        self.magic_wand_state.preview_pending = true;
-                        self.magic_wand_state.tolerance_changed_at = None;
-                    }
-                    ctx.request_repaint();
-                }
-                Err(std::sync::mpsc::TryRecvError::Empty) => {
-                    ctx.request_repaint_after(std::time::Duration::from_millis(10))
-                }
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    self.magic_wand_state.async_rx = None;
-                    self.magic_wand_state.pending_operation = None;
-                    self.magic_wand_state.computing = false;
-                }
-            }
+        let source = canvas.layers.get(canvas.active_layer_index)
+            .map(|layer| (layer.runtime_id, layer.gpu_generation, canvas.width, canvas.height));
+        if self.magic_wand_state.source != source {
+            self.finalize_magic_wand_session(canvas);
+            return;
         }
 
-        // Re-threshold the distance map only when tolerance or anti-alias changed
-        let has_map = !self.magic_wand_state.operations.is_empty();
-        if has_map
-            && self.active_tool == Tool::MagicWand
-            && (self.magic_wand_state.preview_pending
-                || (self.magic_wand_state.tolerance - self.magic_wand_state.last_applied_tolerance)
-                    .abs()
-                    > 0.001
-                || self.magic_wand_state.anti_aliased != self.magic_wand_state.last_applied_aa)
+        let state = &mut self.magic_wand_state;
+        if let Some((index, distance, connectivity, receiver)) = &state.async_job {
+            match receiver.try_recv() {
+                Ok((map, cache)) => {
+                    state.cached_flat_rgba = Some(cache);
+                    let operation = &mut state.operations[*index];
+                    if *distance == state.distance_mode
+                        && (*connectivity == state.connectivity || operation.scope == MagicWandScope::Global)
+                    {
+                        operation.region_index = Some(map);
+                        state.preview_pending = true;
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(10));
+                    return;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.finalize_magic_wand_session(canvas);
+                    return;
+                }
+            }
+            state.async_job = None;
+            state.computing = false;
+        }
+
+        if let Some((index, op)) = state.operations.iter().enumerate().find(|(_, op)| op.region_index.is_none()) {
+            let Some(layer) = canvas.layers.get(canvas.active_layer_index) else { return };
+            let Some((layer_id, gpu_generation, width, height)) = source else { return };
+            let cached = state.cached_flat_rgba.as_ref().filter(|cache|
+                (cache.layer_id, cache.gpu_generation, cache.width, cache.height)
+                    == (layer_id, gpu_generation, width, height)
+            ).cloned();
+            let tiles = cached.is_none().then(|| layer.pixels.clone());
+            let (seed, color, scope) = ((op.start_x, op.start_y), op.target_color, op.scope);
+            let (distance, connectivity) = (state.distance_mode, state.connectivity);
+            let (tx, rx) = std::sync::mpsc::channel();
+            state.async_job = Some((index, distance, connectivity, rx));
+            state.computing = true;
+            crate::par_compat::spawn(move || {
+                let cache = cached.unwrap_or_else(|| FlatLayerCache {
+                    layer_id, gpu_generation, width, height,
+                    data: Arc::from(tiles.unwrap().to_rgba_image().into_raw().into_boxed_slice()),
+                });
+                let map = if scope == MagicWandScope::Global {
+                    Self::compute_global_distance_map(&cache.data, &color, width, height, distance)
+                } else {
+                    Self::compute_flood_distance_map(&cache.data, seed, &color, width, height, distance, connectivity)
+                };
+                let _ = tx.send((map, cache));
+            });
+            ctx.request_repaint_after(std::time::Duration::from_millis(10));
+            return;
+        }
+
+        if state.preview_pending
+            || state.last_applied_tolerance != state.tolerance
+            || state.last_applied_aa != state.anti_aliased
         {
-            self.magic_wand_state.preview_pending = true;
-            self.maybe_spawn_magic_wand_preview(canvas_state, None);
-            ctx.request_repaint_after(std::time::Duration::from_millis(20));
+            state.preview_pending = true;
+            self.apply_magic_wand_preview(canvas);
+            if self.magic_wand_state.preview_pending {
+                ctx.request_repaint_after(std::time::Duration::from_millis(20));
+            }
+        }
+    }
+
+    fn invalidate_wand_distance_maps(&mut self, connected_only: bool) {
+        for op in &mut self.magic_wand_state.operations {
+            if !connected_only || op.scope == MagicWandScope::Contiguous {
+                op.region_index = None;
+            }
         }
     }
 
@@ -93,49 +115,29 @@ impl ToolsPanel {
     }
 
     fn clear_magic_wand_async_state(&mut self) {
-        self.magic_wand_state.operations.clear();
-        self.magic_wand_state.session_before_mask = None;
-        self.magic_wand_state.pending_operation = None;
-        self.magic_wand_state.async_rx = None;
-        self.magic_wand_state.computing = false;
-        self.magic_wand_state.preview_pending = false;
-        self.magic_wand_state.tolerance_changed_at = None;
-        self.magic_wand_state.last_applied_tolerance = -1.0;
-        // Force a fresh texture upload on the next click so stale GPU state
-        // cannot cause the wand to seed from the wrong pixel.
-        self.magic_wand_state.cached_flat_rgba = None;
+        let state = &mut self.magic_wand_state;
+        state.operations.clear();
+        state.session_before = None;
+        state.source = None;
+        state.async_job = None;
+        state.computing = false;
+        state.preview_pending = false;
+        state.tolerance_changed_at = None;
     }
 
     pub(crate) fn magic_wand_has_session(&self) -> bool {
-        self.magic_wand_state.computing
-            || self.magic_wand_state.pending_operation.is_some()
-            || !self.magic_wand_state.operations.is_empty()
+        self.magic_wand_state.session_before.is_some()
     }
 
-    fn begin_magic_wand_session_if_needed(&mut self, canvas_state: &CanvasState) {
-        if self.magic_wand_state.session_before_mask.is_none() {
-            self.magic_wand_state.session_before_mask = canvas_state.selection_mask.clone();
+    pub(crate) fn finalize_magic_wand_session(&mut self, canvas: &mut CanvasState) {
+        if let Some((before, before_all)) = self.magic_wand_state.session_before.take()
+            && (before != canvas.selection_mask || before_all != canvas.selection_all)
+        {
+            self.pending_history_commands.push(Box::new(SelectionCommand::new_states(
+                HistoryAction::MagicWand.label("Magic Wand Select"),
+                before, before_all, canvas.selection_mask.clone(), canvas.selection_all,
+            )));
         }
-    }
-
-    fn finalize_magic_wand_session(&mut self, canvas_state: &mut CanvasState) {
-        let before = self.magic_wand_state.session_before_mask.clone();
-        let after = canvas_state.selection_mask.clone();
-        if before != after {
-            self.pending_history_commands
-                .push(Box::new(SelectionCommand::new(
-                    HistoryAction::MagicWand.label("Magic Wand Select"),
-                    before,
-                    after,
-                )));
-        }
-        self.clear_magic_wand_async_state();
-    }
-
-    fn cancel_magic_wand_session(&mut self, canvas_state: &mut CanvasState) {
-        canvas_state.selection_mask = self.magic_wand_state.session_before_mask.clone();
-        canvas_state.invalidate_selection_overlay();
-        canvas_state.mark_dirty(None);
         self.clear_magic_wand_async_state();
     }
 
@@ -403,7 +405,7 @@ impl ToolsPanel {
         };
         if let Ok(cache) = rx.try_recv() {
             let key = (
-                cache.layer_index,
+                cache.layer_id,
                 cache.gpu_generation,
                 cache.width,
                 cache.height,
@@ -425,7 +427,7 @@ impl ToolsPanel {
             return;
         };
         let key = (
-            layer_index,
+            layer.runtime_id,
             layer.gpu_generation,
             canvas_state.width,
             canvas_state.height,
@@ -437,7 +439,7 @@ impl ToolsPanel {
             .as_ref()
             .is_some_and(|entry| {
                 (
-                    entry.layer_index,
+                    entry.layer_id,
                     entry.gpu_generation,
                     entry.width,
                     entry.height,
@@ -449,7 +451,7 @@ impl ToolsPanel {
                 .as_ref()
                 .is_some_and(|entry| {
                     (
-                        entry.layer_index,
+                        entry.layer_id,
                         entry.gpu_generation,
                         entry.width,
                         entry.height,
@@ -467,7 +469,7 @@ impl ToolsPanel {
         crate::par_compat::spawn(move || {
             let data: Arc<[u8]> = Arc::from(pixels.to_rgba_image().into_raw().into_boxed_slice());
             let _ = tx.send(FlatLayerCache {
-                layer_index: key.0,
+                layer_id: key.0,
                 gpu_generation: key.1,
                 width: key.2,
                 height: key.3,
@@ -562,58 +564,38 @@ impl ToolsPanel {
     }
 
     fn replay_magic_wand_selection(&self, threshold: u8, anti_aliased: bool) -> Option<GrayImage> {
-        let first = self.magic_wand_state.operations.first()?;
-        let n = (first.region_index.width * first.region_index.height) as usize;
-        let mut final_mask = vec![0u8; n];
-
-        for op in &self.magic_wand_state.operations {
-            let raw_mask = Self::build_threshold_mask(&op.region_index, threshold, anti_aliased);
-            for (idx, raw_value) in raw_mask.into_iter().enumerate() {
-                final_mask[idx] =
-                    Self::merge_magic_wand_masks(final_mask[idx], raw_value, op.combine_mode);
+        let state = &self.magic_wand_state;
+        let (before, before_all) = state.session_before.as_ref()?;
+        let first = state.operations.first()?.region_index.as_ref()?;
+        let n = (first.width * first.height) as usize;
+        let mut result = before.as_ref().map_or_else(
+            || vec![if *before_all { 255 } else { 0 }; n],
+            |mask| mask.as_raw().clone(),
+        );
+        for op in &state.operations {
+            let map = op.region_index.as_ref()?;
+            let raw = Self::build_threshold_mask(map, threshold, anti_aliased);
+            for (dst, value) in result.iter_mut().zip(raw) {
+                *dst = Self::merge_magic_wand_masks(*dst, value, op.combine_mode);
             }
         }
-
-        GrayImage::from_raw(
-            first.region_index.width,
-            first.region_index.height,
-            final_mask,
-        )
+        GrayImage::from_raw(first.width, first.height, result)
     }
 
-    fn apply_magic_wand_preview(
-        &mut self,
-        canvas_state: &mut CanvasState,
-        _gpu_renderer: Option<&mut crate::gpu::GpuRenderer>,
-    ) {
-        if self.magic_wand_state.operations.is_empty() {
+    fn apply_magic_wand_preview(&mut self, canvas: &mut CanvasState) {
+        let state = &self.magic_wand_state;
+        if state.tolerance_changed_at.is_some_and(|time| time.elapsed().as_millis() < 20) {
             return;
         }
-        let threshold = Self::tolerance_threshold_u8(self.magic_wand_state.tolerance);
-        canvas_state.selection_mask =
-            self.replay_magic_wand_selection(threshold, self.magic_wand_state.anti_aliased);
-        canvas_state.invalidate_selection_overlay();
-        canvas_state.mark_dirty(None);
-        self.magic_wand_state.last_applied_tolerance = self.magic_wand_state.tolerance;
-        self.magic_wand_state.last_applied_aa = self.magic_wand_state.anti_aliased;
+        let threshold = Self::tolerance_threshold_u8(state.tolerance);
+        if let Some(mask) = self.replay_magic_wand_selection(threshold, state.anti_aliased) {
+            canvas.selection_mask = Some(mask);
+            canvas.invalidate_selection_overlay();
+        }
         self.magic_wand_state.preview_pending = false;
         self.magic_wand_state.tolerance_changed_at = None;
-    }
-
-    fn maybe_spawn_magic_wand_preview(
-        &mut self,
-        canvas_state: &mut CanvasState,
-        gpu_renderer: Option<&mut crate::gpu::GpuRenderer>,
-    ) {
-        if !self.magic_wand_state.preview_pending {
-            return;
-        }
-        if let Some(changed_at) = self.magic_wand_state.tolerance_changed_at
-            && changed_at.elapsed().as_millis() < 20
-        {
-            return;
-        }
-        self.apply_magic_wand_preview(canvas_state, gpu_renderer);
+        self.magic_wand_state.last_applied_tolerance = self.magic_wand_state.tolerance;
+        self.magic_wand_state.last_applied_aa = self.magic_wand_state.anti_aliased;
     }
 
     fn build_fill_preview_region(
@@ -912,123 +894,32 @@ impl ToolsPanel {
 
     fn perform_magic_wand_selection(
         &mut self,
-        canvas_state: &mut CanvasState,
-        start_pos: (u32, u32),
+        canvas: &mut CanvasState,
+        (x, y): (u32, u32),
         combine_mode: SelectionMode,
         scope: MagicWandScope,
-        gpu_renderer: Option<&mut crate::gpu::GpuRenderer>,
     ) {
-        // Bounds check
-        if start_pos.0 >= canvas_state.width || start_pos.1 >= canvas_state.height {
+        let Some(layer) = canvas.layers.get(canvas.active_layer_index) else { return };
+        let source = (layer.runtime_id, layer.gpu_generation, canvas.width, canvas.height);
+        if x >= canvas.width || y >= canvas.height {
             return;
         }
-
-        // Get the color at the clicked position from the active layer
-        let active_layer = match canvas_state.layers.get(canvas_state.active_layer_index) {
-            Some(layer) => layer,
-            None => return,
-        };
-
-        let target_color = *active_layer.pixels.get_pixel(start_pos.0, start_pos.1);
-
-        let Some(flat_rgba) = Self::cached_active_layer_rgba(
-            &mut self.magic_wand_state.cached_flat_rgba,
-            canvas_state,
-        ) else {
+        if !self.magic_wand_has_session()
+            && !canvas.has_selection()
+            && matches!(combine_mode, SelectionMode::Subtract | SelectionMode::Intersect)
+        {
             return;
-        };
-
-        let w = canvas_state.width;
-        let h = canvas_state.height;
-        let distance_mode = self.magic_wand_state.distance_mode;
-        let connectivity = self.magic_wand_state.connectivity;
-        let request_id = self.magic_wand_state.next_request_id.wrapping_add(1);
-        self.magic_wand_state.next_request_id = request_id;
-        self.magic_wand_state.pending_operation = Some(PendingMagicWandOperation {
-            request_id,
-            start_x: start_pos.0,
-            start_y: start_pos.1,
-            target_color,
+        }
+        let state = &mut self.magic_wand_state;
+        state.session_before.get_or_insert_with(|| (canvas.selection_mask.clone(), canvas.selection_all));
+        state.source = Some(source);
+        state.operations.push(MagicWandOperation {
+            start_x: x,
+            start_y: y,
+            target_color: *layer.pixels.get_pixel(x, y),
             combine_mode,
             scope,
-            distance_mode,
-            connectivity,
-        });
-        self.magic_wand_state.async_rx = None;
-        self.magic_wand_state.computing = false;
-
-        // GPU path: compute distances synchronously on GPU
-        if let Some(gpu) = gpu_renderer {
-            let input_key = flat_rgba.as_ref().as_ptr() as usize;
-            let mut distances = Vec::new();
-            let ok = if scope == MagicWandScope::Global {
-                gpu.flood_fill_pipeline.compute_global_distances(
-                    &gpu.ctx,
-                    flat_rgba.as_ref(),
-                    input_key,
-                    target_color.0,
-                    w,
-                    h,
-                    distance_mode,
-                    &mut distances,
-                )
-            } else {
-                gpu.flood_fill_pipeline.compute_flood_distances(
-                    &gpu.ctx,
-                    flat_rgba.as_ref(),
-                    input_key,
-                    target_color.0,
-                    start_pos.0,
-                    start_pos.1,
-                    w,
-                    h,
-                    distance_mode,
-                    connectivity,
-                    &mut distances,
-                )
-            };
-            if ok {
-                let region_index = ThresholdRegionIndex::from_distances(distances, w, h);
-                self.magic_wand_state.operations.push(MagicWandOperation {
-                    start_x: start_pos.0,
-                    start_y: start_pos.1,
-                    target_color,
-                    combine_mode,
-                    scope,
-                    distance_mode,
-                    connectivity,
-                    region_index,
-                });
-                self.magic_wand_state.pending_operation = None;
-                self.magic_wand_state.computing = false;
-                self.magic_wand_state.preview_pending = true;
-                self.magic_wand_state.last_applied_tolerance = -1.0;
-                self.apply_magic_wand_preview(canvas_state, Some(gpu));
-                return;
-            }
-            // GPU failed — fall through to CPU path
-        }
-
-        // CPU fallback: spawn async computation
-        let (tx, rx) = std::sync::mpsc::channel();
-        self.magic_wand_state.async_rx = Some(rx);
-        self.magic_wand_state.computing = true;
-
-        crate::par_compat::spawn(move || {
-            let index = if scope == MagicWandScope::Global {
-                Self::compute_global_distance_map(&flat_rgba, &target_color, w, h, distance_mode)
-            } else {
-                Self::compute_flood_distance_map(
-                    &flat_rgba,
-                    start_pos,
-                    &target_color,
-                    w,
-                    h,
-                    distance_mode,
-                    connectivity,
-                )
-            };
-            let _ = tx.send(MagicWandAsyncResult::Ready { request_id, index });
+            region_index: None,
         });
     }
 
@@ -1053,8 +944,11 @@ impl ToolsPanel {
         let w = width as usize;
 
         let seed_idx = seed.1 as usize * w + seed.0 as usize;
-        let seed_dist =
-            Self::pixel_color_distance(flat_rgba, seed_idx, target_color, distance_mode);
+        let pixel_distances = Self::colour_distances(flat_rgba, *target_color, n, distance_mode);
+        let seed_dist = pixel_distances[seed_idx];
+        if pixel_distances.iter().all(|distance| *distance == seed_dist) {
+            return ThresholdRegionIndex::from_distances(pixel_distances, width, height);
+        }
 
         let mut distances = vec![u8::MAX; n];
         distances[seed_idx] = seed_dist;
@@ -1098,9 +992,7 @@ impl ToolsPanel {
                     continue;
                 }
                 let ni = ny as usize * w + nx as usize;
-                let neighbor_dist =
-                    Self::pixel_color_distance(flat_rgba, ni, target_color, distance_mode);
-                let new_cost = (cost as u8).max(neighbor_dist);
+                let new_cost = (cost as u8).max(pixel_distances[ni]);
                 if new_cost < distances[ni] {
                     distances[ni] = new_cost;
                     buckets[new_cost as usize].push(ni);
@@ -1122,17 +1014,24 @@ impl ToolsPanel {
         distance_mode: WandDistanceMode,
     ) -> ThresholdRegionIndex {
         let n = (width * height) as usize;
+        ThresholdRegionIndex::from_distances(
+            Self::colour_distances(flat_rgba, *target_color, n, distance_mode),
+            width,
+            height,
+        )
+    }
+
+    fn colour_distances(flat_rgba: &[u8], target: Rgba<u8>, n: usize, mode: WandDistanceMode) -> Vec<u8> {
         let mut out = vec![0u8; n];
-        let tc = *target_color;
         out.par_chunks_mut(4096)
             .enumerate()
             .for_each(|(chunk_idx, chunk)| {
                 let base = chunk_idx * 4096;
                 for (j, val) in chunk.iter_mut().enumerate() {
-                    *val = Self::pixel_color_distance(flat_rgba, base + j, &tc, distance_mode);
+                    *val = Self::pixel_color_distance(flat_rgba, base + j, &target, mode);
                 }
             });
-        ThresholdRegionIndex::from_distances(out, width, height)
+        out
     }
 
     /// Max-component color distance between a flat RGBA pixel at `idx` and `target`.
@@ -1772,5 +1671,95 @@ mod fill_aa_tests {
             let smooth = ToolsPanel::build_fill_preview_region(&mask, rect, color, None, 7, 7, true);
             assert_eq!(plain, smooth);
         }
+    }
+}
+
+#[cfg(test)]
+mod wand_session_tests {
+    use super::*;
+
+    fn settle(tools: &mut ToolsPanel, canvas: &mut CanvasState, ctx: &egui::Context) {
+        let start = std::time::Instant::now();
+        loop {
+            tools.advance_magic_wand_preview(ctx, canvas);
+            if !tools.magic_wand_state.computing && !tools.magic_wand_state.preview_pending {
+                break;
+            }
+            assert!(start.elapsed() < std::time::Duration::from_secs(5));
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn wand_reuses_the_seed_when_connectivity_and_comparison_change() {
+        let mut canvas = CanvasState::new(4, 4);
+        for y in 0..4 {
+            for x in 0..4 {
+                let value = if matches!((x, y), (0, 0) | (1, 1)) { 0 } else { 255 };
+                canvas.layers[0].pixels.put_pixel(x, y, Rgba([value, value, value, 255]));
+            }
+        }
+        let ctx = egui::Context::default();
+        let mut tools = ToolsPanel {
+            active_tool: Tool::MagicWand,
+            ..Default::default()
+        };
+        tools.magic_wand_state.tolerance = 0.0;
+        tools.magic_wand_state.anti_aliased = false;
+        tools.perform_magic_wand_selection(&mut canvas, (0, 0), SelectionMode::Replace, MagicWandScope::Contiguous);
+        settle(&mut tools, &mut canvas, &ctx);
+        assert_eq!(canvas.selection_mask.as_ref().unwrap().get_pixel(1, 1)[0], 0);
+        tools.magic_wand_state.connectivity = FloodConnectivity::Eight;
+        tools.invalidate_wand_distance_maps(true);
+        settle(&mut tools, &mut canvas, &ctx);
+        assert_eq!(canvas.selection_mask.as_ref().unwrap().get_pixel(1, 1)[0], 255);
+        tools.magic_wand_state.distance_mode = WandDistanceMode::LegacyRgba;
+        tools.invalidate_wand_distance_maps(false);
+        settle(&mut tools, &mut canvas, &ctx);
+        assert_eq!(canvas.selection_mask.as_ref().unwrap().get_pixel(1, 1)[0], 255);
+        assert_eq!(tools.magic_wand_state.operations.len(), 1);
+    }
+
+    #[test]
+    fn wand_empty_subtract_is_a_noop_and_select_all_is_the_real_baseline() {
+        let mut canvas = CanvasState::new(4, 4);
+        canvas.layers[0].pixels.put_pixel(1, 1, Rgba([0, 0, 0, 255]));
+        let ctx = egui::Context::default();
+        let mut tools = ToolsPanel {
+            active_tool: Tool::MagicWand,
+            ..Default::default()
+        };
+        tools.magic_wand_state.tolerance = 0.0;
+        tools.magic_wand_state.anti_aliased = false;
+        tools.perform_magic_wand_selection(&mut canvas, (1, 1), SelectionMode::Subtract, MagicWandScope::Contiguous);
+        assert!(!canvas.has_selection());
+        assert!(!tools.magic_wand_has_session());
+        canvas.selection_all = true;
+        tools.perform_magic_wand_selection(&mut canvas, (1, 1), SelectionMode::Subtract, MagicWandScope::Contiguous);
+        settle(&mut tools, &mut canvas, &ctx);
+        let mask = canvas.selection_mask.as_ref().unwrap();
+        assert_eq!(mask.get_pixel(1, 1)[0], 0);
+        assert_eq!(mask.get_pixel(0, 0)[0], 255);
+        tools.finalize_magic_wand_session(&mut canvas);
+        tools.pending_history_commands.pop().unwrap().undo(&mut canvas);
+        assert!(canvas.selection_all);
+    }
+
+    #[test]
+    fn wand_worker_cannot_replace_a_selection_from_another_canvas() {
+        let mut original = CanvasState::new(64, 64);
+        let mut other = CanvasState::new(64, 64);
+        let ctx = egui::Context::default();
+        let mut tools = ToolsPanel {
+            active_tool: Tool::MagicWand,
+            ..Default::default()
+        };
+        tools.perform_magic_wand_selection(
+            &mut original, (1, 1), SelectionMode::Replace, MagicWandScope::Contiguous,
+        );
+        tools.advance_magic_wand_preview(&ctx, &mut original);
+        tools.advance_magic_wand_preview(&ctx, &mut other);
+        assert!(!tools.magic_wand_has_session());
+        assert!(!other.has_selection());
     }
 }

@@ -301,6 +301,9 @@ impl ToolsPanel {
         secondary_color_f32: [f32; 4],
     ) -> Rect {
         let (cx, cy) = pos;
+        if cx < 0.0 || cy < 0.0 {
+            return Rect::NOTHING;
+        }
 
         // Calculate bounds (single pixel)
         let width = canvas_state.width;

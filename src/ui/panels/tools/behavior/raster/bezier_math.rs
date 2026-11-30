@@ -708,7 +708,7 @@ impl ToolsPanel {
         let layer = canvas_state.layers.get(layer_index)?;
 
         let needs_refresh = cache.as_ref().is_none_or(|entry| {
-            entry.layer_index != layer_index
+            entry.layer_id != layer.runtime_id
                 || entry.gpu_generation != layer.gpu_generation
                 || entry.width != canvas_state.width
                 || entry.height != canvas_state.height
@@ -718,7 +718,7 @@ impl ToolsPanel {
             let data: Arc<[u8]> =
                 Arc::from(layer.pixels.to_rgba_image().into_raw().into_boxed_slice());
             *cache = Some(FlatLayerCache {
-                layer_index,
+                layer_id: layer.runtime_id,
                 gpu_generation: layer.gpu_generation,
                 width: canvas_state.width,
                 height: canvas_state.height,

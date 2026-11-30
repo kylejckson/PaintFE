@@ -922,6 +922,7 @@ ui.quality=คุณภาพ:
 ui.patch=แพทช์:
 ui.paint_to_preview_then_release_to_run_inpaint=ลงสีเพื่อดูตัวอย่าง จากนั้นปล่อยเพื่อรันในสี
 ui.compare=เปรียบเทียบ
+ctx.wand_compare_help=วิธีเปรียบเทียบสีของพิกเซลกับสีของพิกเซลที่คลิก
 ui.connectivity=การเชื่อมต่อ
 ui.click_to_open_colors=คลิกเพื่อเปิดสี
 ui.adjustments=การปรับเปลี่ยน

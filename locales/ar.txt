@@ -922,6 +922,7 @@ ui.quality=الجودة:
 ui.patch=الرقعة:
 ui.paint_to_preview_then_release_to_run_inpaint=ارسم للمعاينة، ثم أفلت لتشغيل الإصلاح.
 ui.compare=مقارنة
+ctx.wand_compare_help=كيفية مقارنة ألوان البكسلات بلون البكسل الذي نقرت عليه.
 ui.connectivity=الاتصال
 ui.click_to_open_colors=انقر لفتح الألوان
 ui.adjustments=التعديلات

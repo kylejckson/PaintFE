@@ -922,6 +922,7 @@ ui.quality=品質:
 ui.patch=パッチ:
 ui.paint_to_preview_then_release_to_run_inpaint=ペイントしてプレビューし、放して修復を実行します。
 ui.compare=比較する
+ctx.wand_compare_help=クリックしたピクセルと他のピクセルの色を比較する方法です。
 ui.connectivity=接続性
 ui.click_to_open_colors=クリックしてカラーを開きます
 ui.adjustments=調整

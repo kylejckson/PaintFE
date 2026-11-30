@@ -922,6 +922,7 @@ ui.quality=Kualitas:
 ui.patch=Tambalan:
 ui.paint_to_preview_then_release_to_run_inpaint=Cat untuk dipratinjau, lalu lepaskan untuk menjalankan inpaint.
 ui.compare=Bandingkan
+ctx.wand_compare_help=Cara warna piksel dibandingkan dengan warna piksel yang diklik.
 ui.connectivity=Konektivitas
 ui.click_to_open_colors=Klik untuk membuka Warna
 ui.adjustments=PENYESUAIAN

@@ -1351,11 +1351,11 @@ impl ToolsPanel {
 
     /// Draw a custom tolerance slider with +/- buttons, wide track, and vertical handle.
     /// Returns `Some(new_value)` if changed, `None` otherwise.
-    fn tolerance_slider(ui: &mut egui::Ui, id_salt: &str, value: f32) -> Option<f32> {
+    fn tolerance_slider(ui: &mut egui::Ui, id_salt: &str, value: f32, default: f32) -> Option<f32> {
         let mut next = value;
         ui.add(
             crate::ui::controls::Slider::new(&mut next, 0.0..=100.0)
-                .double_click_reset_to(5.0)
+                .double_click_reset_to(default)
                 .id_salt(id_salt)
                 .step_by(1.0)
                 .suffix("%")
@@ -1370,7 +1370,7 @@ impl ToolsPanel {
     fn show_magic_wand_options(&mut self, ui: &mut egui::Ui) {
         ui.label(t!("ctx.tolerance"));
         if let Some(new_tolerance) =
-            Self::tolerance_slider(ui, "mw_tol", self.magic_wand_state.tolerance)
+            Self::tolerance_slider(ui, "mw_tol", self.magic_wand_state.tolerance, DEFAULT_WAND_TOLERANCE)
         {
             self.magic_wand_state.tolerance = new_tolerance;
             self.magic_wand_state.tolerance_changed_at = Some(Instant::now());
@@ -1414,9 +1414,10 @@ impl ToolsPanel {
                         self.magic_wand_state.distance_mode = mode;
                     }
                 }
-            });
+            })
+            .response.on_hover_text(crate::t!("ctx.wand_compare_help"));
         if self.magic_wand_state.distance_mode != prev_distance_mode {
-            self.clear_magic_wand_async_state();
+            self.invalidate_wand_distance_maps(false);
             ui.ctx().request_repaint();
         }
 
@@ -1443,7 +1444,7 @@ impl ToolsPanel {
                 }
             });
         if self.magic_wand_state.connectivity != prev_connectivity {
-            self.clear_magic_wand_async_state();
+            self.invalidate_wand_distance_maps(true);
             ui.ctx().request_repaint();
         }
 
@@ -1474,7 +1475,7 @@ impl ToolsPanel {
 
     fn show_fill_options(&mut self, ui: &mut egui::Ui) {
         ui.label(t!("ctx.tolerance"));
-        if let Some(new_val) = Self::tolerance_slider(ui, "fill_tol", self.fill_state.tolerance) {
+        if let Some(new_val) = Self::tolerance_slider(ui, "fill_tol", self.fill_state.tolerance, 5.0) {
             self.fill_state.tolerance = new_val;
             self.fill_state.tolerance_changed_at = Some(Instant::now());
             self.fill_state.recalc_pending = true;

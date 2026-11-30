@@ -238,23 +238,8 @@ impl ToolsPanel {
                     if click_mode == SelectionMode::Replace && self.magic_wand_has_session() {
                         self.finalize_magic_wand_session(canvas_state);
                     }
-                    if click_mode == SelectionMode::Replace {
-                        self.clear_magic_wand_async_state();
-                        self.begin_magic_wand_session_if_needed(canvas_state);
-                        canvas_state.selection_mask = None;
-                        canvas_state.invalidate_selection_overlay();
-                        canvas_state.mark_dirty(None);
-                    } else {
-                        self.begin_magic_wand_session_if_needed(canvas_state);
-                    }
-
-                    self.perform_magic_wand_selection(
-                        canvas_state,
-                        pos,
-                        click_mode,
-                        click_scope,
-                        gpu_renderer.as_deref_mut(),
-                    );
+                    self.perform_magic_wand_selection(canvas_state, pos, click_mode, click_scope);
+                    self.advance_magic_wand_preview(ui.ctx(), canvas_state);
                     ui.ctx().request_repaint();
                 }
             }

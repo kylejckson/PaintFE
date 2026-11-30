@@ -922,6 +922,7 @@ ui.quality=质量：
 ui.patch=补丁：
 ui.paint_to_preview_then_release_to_run_inpaint=绘制预览，然后释放以运行修复。
 ui.compare=比较
+ctx.wand_compare_help=用于设置如何将其他像素的颜色与点击的像素进行比较。
 ui.connectivity=连接性
 ui.click_to_open_colors=点击打开颜色
 ui.adjustments=调整

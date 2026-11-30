@@ -922,6 +922,7 @@ ui.quality=Chất lượng:
 ui.patch=Bản vá:
 ui.paint_to_preview_then_release_to_run_inpaint=Paint để xem trước, sau đó thả ra để chạy inpaint.
 ui.compare=So sánh
+ctx.wand_compare_help=Cách so sánh màu của các điểm ảnh với màu của điểm ảnh được nhấp.
 ui.connectivity=Kết nối
 ui.click_to_open_colors=Bấm để mở Màu sắc
 ui.adjustments=ĐIỀU CHỈNH

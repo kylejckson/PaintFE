@@ -922,6 +922,7 @@ ui.quality=Качество:
 ui.patch=Патч:
 ui.paint_to_preview_then_release_to_run_inpaint=Нарисуйте для предварительного просмотра, затем отпустите, чтобы запустить inpaint.
 ui.compare=Сравнить
+ctx.wand_compare_help=Как сравниваются цвета пикселей с цветом пикселя, на который вы нажали.
 ui.connectivity=Связь
 ui.click_to_open_colors=Нажмите, чтобы открыть «Цвета».
 ui.adjustments=НАСТРОЙКИ
