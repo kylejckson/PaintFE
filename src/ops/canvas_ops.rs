@@ -319,6 +319,7 @@ pub fn add_layer(state: &mut CanvasState, history: &mut HistoryManager) {
 
     history.push(Box::new(LayerOpCommand::new(LayerOperation::Add {
         index: idx,
+        runtime_id: state.layers[idx].runtime_id,
         name,
         width: state.width,
         height: state.height,
@@ -344,6 +345,7 @@ pub fn add_text_layer(state: &mut CanvasState, history: &mut HistoryManager) {
         crate::components::history::HistoryAction::AddTextLayer,
         LayerOperation::Add {
             index: idx,
+            runtime_id: state.layers[idx].runtime_id,
             name,
             width: state.width,
             height: state.height,
@@ -364,6 +366,8 @@ pub fn delete_layer(state: &mut CanvasState, history: &mut HistoryManager) {
 
     history.push(Box::new(LayerOpCommand::new(LayerOperation::Delete {
         index: idx,
+        runtime_id: removed.runtime_id,
+        blend_mode: removed.blend_mode,
         pixels: removed.pixels,
         mask: removed.mask,
         mask_enabled: removed.mask_enabled,
@@ -446,6 +450,7 @@ pub fn duplicate_layer(state: &mut CanvasState, history: &mut HistoryManager) {
 
     history.push(Box::new(LayerOpCommand::new(LayerOperation::Duplicate {
         source_index: idx,
+        runtime_id: state.layers[new_idx].runtime_id,
         blend_mode: state.layers[new_idx].blend_mode,
         new_index: new_idx,
         pixels: dup_pixels,

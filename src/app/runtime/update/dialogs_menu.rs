@@ -495,7 +495,13 @@ impl PaintFEApp {
                         if self.show_command_button(ui,ctx,crate::config::commands::MenuCommand::HelpQuickStart) { ui.close(); }
                         if self.show_command_button(ui,ctx,crate::config::commands::MenuCommand::HelpAiSetup) { ui.close(); }
                         self.show_command_button(ui,ctx,crate::config::commands::MenuCommand::HelpDocumentation);
+                        ui.separator();
+                        if ui.button(crate::ui::help::about_title()).clicked() {
+                            crate::ui::help::open_about(ctx);
+                            ui.close();
+                        }
                     });
+                    crate::ui::help::show_about(ctx);
                     if let Some(response) = crate::ui::help::show(ctx) {
                         self.remember_ui_cursor_rect(response.rect);
                         match response.action {

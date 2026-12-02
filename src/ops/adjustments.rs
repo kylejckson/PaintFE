@@ -288,13 +288,11 @@ pub fn brightness_contrast(
     brightness: f32,
     contrast: f32,
 ) {
-    let factor = (259.0 * (contrast + 255.0)) / (255.0 * (259.0 - contrast));
-    apply_pixel_transform(state, layer_idx, move |r, g, b, a| {
-        let nr = factor * (r + brightness - 128.0) + 128.0;
-        let ng = factor * (g + brightness - 128.0) + 128.0;
-        let nb = factor * (b + brightness - 128.0) + 128.0;
-        (nr, ng, nb, a)
-    });
+    apply_pixel_transform(
+        state,
+        layer_idx,
+        brightness_contrast_transform(brightness, contrast),
+    );
 }
 
 pub fn brightness_contrast_from_flat(
@@ -304,19 +302,26 @@ pub fn brightness_contrast_from_flat(
     contrast: f32,
     original_flat: &RgbaImage,
 ) {
-    let factor = (259.0 * (contrast + 255.0)) / (255.0 * (259.0 - contrast));
-    apply_pixel_transform_from_flat(state, layer_idx, original_flat, move |r, g, b, a| {
-        let nr = factor * (r + brightness - 128.0) + 128.0;
-        let ng = factor * (g + brightness - 128.0) + 128.0;
-        let nb = factor * (b + brightness - 128.0) + 128.0;
-        (nr, ng, nb, a)
-    });
+    apply_pixel_transform_from_flat(
+        state,
+        layer_idx,
+        original_flat,
+        brightness_contrast_transform(brightness, contrast),
+    );
 }
 
-/// Hue/Saturation/Lightness adjustment.
-/// `hue_shift`: -180..180 degrees
-/// `saturation`: -100..100 (0 = no change)
-/// `lightness`: -100..100 (0 = no change)
+pub(crate) fn brightness_contrast_transform(
+    brightness: f32,
+    contrast: f32,
+) -> impl Fn(f32, f32, f32, f32) -> (f32, f32, f32, f32) + Copy {
+    let factor = (259.0 * (contrast + 255.0)) / (255.0 * (259.0 - contrast));
+    move |r, g, b, a| {
+        let adjust = |value| factor * (value + brightness - 128.0) + 128.0;
+        (adjust(r), adjust(g), adjust(b), a)
+    }
+}
+
+/// Hue shift is in degrees. Saturation and lightness are relative percentages.
 pub fn hue_saturation_lightness(
     state: &mut CanvasState,
     layer_idx: usize,
@@ -324,21 +329,11 @@ pub fn hue_saturation_lightness(
     saturation: f32,
     lightness: f32,
 ) {
-    let sat_factor = 1.0 + saturation / 100.0;
-    let light_offset = lightness * 255.0 / 100.0;
-    apply_pixel_transform(state, layer_idx, move |r, g, b, a| {
-        let (h, s, l) = rgb_to_hsl(r / 255.0, g / 255.0, b / 255.0);
-        let nh = (h + hue_shift / 360.0).fract();
-        let nh = if nh < 0.0 { nh + 1.0 } else { nh };
-        let ns = (s * sat_factor).clamp(0.0, 1.0);
-        let (nr, ng, nb) = hsl_to_rgb(nh, ns, l);
-        (
-            nr * 255.0 + light_offset,
-            ng * 255.0 + light_offset,
-            nb * 255.0 + light_offset,
-            a,
-        )
-    });
+    apply_pixel_transform(
+        state,
+        layer_idx,
+        hue_saturation_transform(hue_shift, saturation, lightness),
+    );
 }
 
 pub fn hue_saturation_lightness_from_flat(
@@ -349,12 +344,24 @@ pub fn hue_saturation_lightness_from_flat(
     lightness: f32,
     original_flat: &RgbaImage,
 ) {
+    apply_pixel_transform_from_flat(
+        state,
+        layer_idx,
+        original_flat,
+        hue_saturation_transform(hue_shift, saturation, lightness),
+    );
+}
+
+pub(crate) fn hue_saturation_transform(
+    hue_shift: f32,
+    saturation: f32,
+    lightness: f32,
+) -> impl Fn(f32, f32, f32, f32) -> (f32, f32, f32, f32) + Copy {
     let sat_factor = 1.0 + saturation / 100.0;
     let light_offset = lightness * 255.0 / 100.0;
-    apply_pixel_transform_from_flat(state, layer_idx, original_flat, move |r, g, b, a| {
+    move |r, g, b, a| {
         let (h, s, l) = rgb_to_hsl(r / 255.0, g / 255.0, b / 255.0);
-        let nh = (h + hue_shift / 360.0).fract();
-        let nh = if nh < 0.0 { nh + 1.0 } else { nh };
+        let nh = (h + hue_shift / 360.0).rem_euclid(1.0);
         let ns = (s * sat_factor).clamp(0.0, 1.0);
         let (nr, ng, nb) = hsl_to_rgb(nh, ns, l);
         (
@@ -363,7 +370,7 @@ pub fn hue_saturation_lightness_from_flat(
             nb * 255.0 + light_offset,
             a,
         )
-    });
+    }
 }
 
 /// Exposure adjustment (simulated).

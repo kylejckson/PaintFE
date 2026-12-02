@@ -31,6 +31,37 @@ pub trait Command: Send + Sync {
     }
 }
 
+pub(crate) struct VisibilityBatchCommand {
+    pub label: HistoryLabel,
+    pub commands: Vec<LayerOpCommand>,
+}
+
+impl Command for VisibilityBatchCommand {
+    fn undo(&self, canvas: &mut CanvasState) {
+        for command in self.commands.iter().rev() {
+            command.undo(canvas);
+        }
+    }
+
+    fn redo(&self, canvas: &mut CanvasState) {
+        for command in &self.commands {
+            command.redo(canvas);
+        }
+    }
+
+    fn description(&self) -> String {
+        self.label.title.clone()
+    }
+
+    fn memory_size(&self) -> usize {
+        self.commands.iter().map(Command::memory_size).sum()
+    }
+
+    fn action(&self) -> HistoryAction {
+        self.label.action
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct HistoryPresentation {
     pub action: HistoryAction,
@@ -292,7 +323,7 @@ impl Command for BrushCommand {
             after.apply(canvas);
         } else {
             // If no after patch stored, apply before_patch to maintain consistency
-            // This can happen if capture failed — log and apply best effort
+            // This can happen if capture failed â€” log and apply best effort
             eprintln!(
                 "BrushCommand: no after_patch for redo, re-applying before_patch to maintain state"
             );
@@ -307,7 +338,7 @@ impl Command for BrushCommand {
     fn presentation(&self) -> Option<HistoryPresentation> {
         let mut entry = HistoryPresentation::for_command(self);
         entry.detail = Some(format!(
-            "{} × {} px bounds",
+            "{} Ã— {} px bounds",
             self.before_patch.width, self.before_patch.height
         ));
         Some(entry)
@@ -388,6 +419,7 @@ pub enum LayerOperation {
     /// A layer was added at the given index
     Add {
         index: usize,
+        runtime_id: uuid::Uuid,
         name: String,
         width: u32,
         height: u32,
@@ -396,6 +428,8 @@ pub enum LayerOperation {
     /// A layer was deleted (stores the full layer data for restore)
     Delete {
         index: usize,
+        runtime_id: uuid::Uuid,
+        blend_mode: crate::canvas::BlendMode,
         pixels: TiledImage,
         mask: Option<TiledImage>,
         mask_enabled: bool,
@@ -430,6 +464,7 @@ pub enum LayerOperation {
     Duplicate {
         source_index: usize,
         new_index: usize,
+        runtime_id: uuid::Uuid,
         pixels: TiledImage,
         mask: Option<TiledImage>,
         mask_enabled: bool,
@@ -509,6 +544,8 @@ impl Command for LayerOpCommand {
             }
             LayerOperation::Delete {
                 index,
+                runtime_id,
+                blend_mode,
                 pixels,
                 mask,
                 mask_enabled,
@@ -530,6 +567,8 @@ impl Command for LayerOpCommand {
                     pixels.height(),
                     Rgba([0, 0, 0, 0]),
                 );
+                layer.runtime_id = *runtime_id;
+                layer.blend_mode = *blend_mode;
                 layer.pixels = pixels.clone();
                 layer.mask = mask.clone();
                 layer.mask_enabled = *mask_enabled;
@@ -598,13 +637,19 @@ impl Command for LayerOpCommand {
         match &self.operation {
             LayerOperation::Add {
                 index,
+                runtime_id,
                 name,
                 width,
                 height,
                 folder_id,
             } => {
-                // Redo add = add the layer again
-                let mut layer = Layer::new(name.clone(), *width, *height, Rgba([0, 0, 0, 0]));
+                // Redo add = add the layer again with its original identity.
+                let mut layer = if self.action == HistoryAction::AddTextLayer {
+                    Layer::new_text(name.clone(), *width, *height)
+                } else {
+                    Layer::new(name.clone(), *width, *height, Rgba([0, 0, 0, 0]))
+                };
+                layer.runtime_id = *runtime_id;
                 layer.folder_id = *folder_id;
                 let insert_idx = (*index).min(canvas.layers.len());
                 canvas.layers.insert(insert_idx, layer);
@@ -651,6 +696,7 @@ impl Command for LayerOpCommand {
                 }
             }
             LayerOperation::Duplicate {
+                runtime_id,
                 blend_mode,
                 new_index,
                 pixels,
@@ -675,13 +721,14 @@ impl Command for LayerOpCommand {
                     pixels.height(),
                     Rgba([0, 0, 0, 0]),
                 );
+                layer.runtime_id = *runtime_id;
+                layer.blend_mode = *blend_mode;
                 layer.pixels = pixels.clone();
                 layer.mask = mask.clone();
                 layer.mask_enabled = *mask_enabled;
                 layer.visible = *visible;
                 layer.folder_id = *folder_id;
                 layer.opacity = *opacity;
-                layer.blend_mode = *blend_mode;
                 layer.content = content.clone();
                 layer.pixel_format = *pixel_format;
                 layer.hdr_metadata = hdr_metadata.clone();
@@ -705,7 +752,7 @@ impl Command for LayerOpCommand {
                 from_index,
                 to_index,
             } => {
-                format!("Move Layer {} → {}", from_index, to_index)
+                format!("Move Layer {} â†’ {}", from_index, to_index)
             }
             LayerOperation::Opacity {
                 index, new_opacity, ..
@@ -722,7 +769,7 @@ impl Command for LayerOpCommand {
             LayerOperation::Rename {
                 old_name, new_name, ..
             } => {
-                format!("Rename: {} → {}", old_name, new_name)
+                format!("Rename: {} â†’ {}", old_name, new_name)
             }
             LayerOperation::Duplicate { name, .. } => {
                 format!("Duplicate: {}", name)
@@ -944,7 +991,7 @@ impl HistoryManager {
 }
 
 // ============================================================================
-// SNAPSHOT COMMAND — full-canvas undo for heavy operations (resize, blur, etc.)
+// SNAPSHOT COMMAND â€” full-canvas undo for heavy operations (resize, blur, etc.)
 // ============================================================================
 
 /// Stores a complete canvas snapshot for undo/redo of destructive operations.
@@ -966,6 +1013,7 @@ pub struct CanvasSnapshot {
     pub layer_folders: Vec<LayerFolder>,
     pub next_layer_folder_id: u64,
     pub active_layer_index: usize,
+    pub selected_layer_ids: std::collections::HashSet<uuid::Uuid>,
     pub selection_mask: Option<image::GrayImage>,
     pub selection_all: bool,
 }
@@ -989,6 +1037,64 @@ pub struct LayerSnapshot {
     pub deep_pixels: Option<crate::experimental::DeepRgbaBuffer>,
 }
 
+impl LayerSnapshot {
+    pub(crate) fn capture(l: &crate::canvas::Layer) -> Self {
+        Self {
+            runtime_id: l.runtime_id,
+            name: l.name.clone(),
+            visible: l.visible,
+            folder_id: l.folder_id,
+            opacity: l.opacity,
+            blend_mode: l.blend_mode,
+            pixels: l.pixels.clone(),
+            mask: l.mask.clone(),
+            mask_enabled: l.mask_enabled,
+            content: l.content.clone(),
+            pixel_format: l.pixel_format,
+            hdr_metadata: l.hdr_metadata.clone(),
+            source_metadata: l.source_metadata.clone(),
+            webp_frame_compression: l.webp_frame_compression,
+            deep_pixels: l.deep_pixels.clone(),
+        }
+    }
+
+    pub(crate) fn to_layer(&self) -> crate::canvas::Layer {
+        let mut layer = crate::canvas::Layer::new(
+            self.name.clone(),
+            self.pixels.width(),
+            self.pixels.height(),
+            Rgba([0, 0, 0, 0]),
+        );
+        layer.runtime_id = self.runtime_id;
+        layer.pixels = self.pixels.clone();
+        layer.visible = self.visible;
+        layer.folder_id = self.folder_id;
+        layer.opacity = self.opacity;
+        layer.blend_mode = self.blend_mode;
+        layer.mask = self.mask.clone();
+        layer.mask_enabled = self.mask_enabled;
+        layer.content = self.content.clone();
+        layer.pixel_format = self.pixel_format;
+        layer.hdr_metadata = self.hdr_metadata.clone();
+        layer.source_metadata = self.source_metadata.clone();
+        layer.webp_frame_compression = self.webp_frame_compression;
+        layer.deep_pixels = self.deep_pixels.clone();
+        layer
+    }
+
+    pub(crate) fn memory_bytes(&self) -> usize {
+        self.pixels.memory_bytes()
+            + self.mask.as_ref().map_or(0, TiledImage::memory_bytes)
+            + self.deep_pixels.as_ref().map_or(0, |pixels| match pixels {
+                crate::experimental::DeepRgbaBuffer::U8(values) => values.len(),
+                crate::experimental::DeepRgbaBuffer::U16(values)
+                | crate::experimental::DeepRgbaBuffer::F16(values) => values.len() * 2,
+                crate::experimental::DeepRgbaBuffer::F32(values) => values.len() * 4,
+            })
+            + self.name.len()
+    }
+}
+
 impl CanvasSnapshot {
     pub fn capture(state: &CanvasState) -> Self {
         Self {
@@ -997,31 +1103,12 @@ impl CanvasSnapshot {
             width: state.width,
             height: state.height,
             active_layer_index: state.active_layer_index,
+            selected_layer_ids: state.selected_layer_ids.clone(),
             selection_mask: state.selection_mask.clone(),
             selection_all: state.selection_all,
             layer_folders: state.layer_folders.clone(),
             next_layer_folder_id: state.next_layer_folder_id,
-            layers: state
-                .layers
-                .iter()
-                .map(|l| LayerSnapshot {
-                    runtime_id: l.runtime_id,
-                    name: l.name.clone(),
-                    visible: l.visible,
-                    folder_id: l.folder_id,
-                    opacity: l.opacity,
-                    blend_mode: l.blend_mode,
-                    pixels: l.pixels.clone(),
-                    mask: l.mask.clone(),
-                    mask_enabled: l.mask_enabled,
-                    content: l.content.clone(),
-                    pixel_format: l.pixel_format,
-                    hdr_metadata: l.hdr_metadata.clone(),
-                    source_metadata: l.source_metadata.clone(),
-                    webp_frame_compression: l.webp_frame_compression,
-                    deep_pixels: l.deep_pixels.clone(),
-                })
-                .collect(),
+            layers: state.layers.iter().map(LayerSnapshot::capture).collect(),
         }
     }
 
@@ -1031,33 +1118,16 @@ impl CanvasSnapshot {
         state.width = self.width;
         state.height = self.height;
         state.active_layer_index = self.active_layer_index;
+        state
+            .selected_layer_ids
+            .clone_from(&self.selected_layer_ids);
         state.layer_folders = self.layer_folders.clone();
         state.next_layer_folder_id = self.next_layer_folder_id;
         state.gpu_layers_invalid = true;
         state.layers.clear();
-        for snap in &self.layers {
-            let mut layer = crate::canvas::Layer::new(
-                snap.name.clone(),
-                snap.pixels.width(),
-                snap.pixels.height(),
-                Rgba([0, 0, 0, 0]),
-            );
-            layer.runtime_id = snap.runtime_id;
-            layer.pixels = snap.pixels.clone();
-            layer.visible = snap.visible;
-            layer.folder_id = snap.folder_id;
-            layer.opacity = snap.opacity;
-            layer.blend_mode = snap.blend_mode;
-            layer.mask = snap.mask.clone();
-            layer.mask_enabled = snap.mask_enabled;
-            layer.content = snap.content.clone();
-            layer.pixel_format = snap.pixel_format;
-            layer.hdr_metadata = snap.hdr_metadata.clone();
-            layer.source_metadata = snap.source_metadata.clone();
-            layer.webp_frame_compression = snap.webp_frame_compression;
-            layer.deep_pixels = snap.deep_pixels.clone();
-            state.layers.push(layer);
-        }
+        state
+            .layers
+            .extend(self.layers.iter().map(LayerSnapshot::to_layer));
         state.selection_mask = self.selection_mask.clone();
         state.selection_all = self.selection_all;
         state.composite_cache = None;
@@ -1070,7 +1140,7 @@ impl CanvasSnapshot {
     fn memory_bytes(&self) -> usize {
         self.layers
             .iter()
-            .map(|l| l.pixels.memory_bytes() + l.name.len())
+            .map(|layer| layer.pixels.memory_bytes() + layer.name.len())
             .sum()
     }
 }
@@ -1139,7 +1209,7 @@ impl Command for SnapshotCommand {
 }
 
 // ============================================================================
-// SINGLE-LAYER SNAPSHOT — efficient undo for single-layer operations
+// SINGLE-LAYER SNAPSHOT â€” efficient undo for single-layer operations
 // ============================================================================
 
 /// Captures only the active layer's pixels and metadata before/after an
@@ -1325,12 +1395,12 @@ impl Command for SingleLayerSnapshotCommand {
 }
 
 // ============================================================================
-// TEXT LAYER EDIT COMMAND — ultra-light undo for text layer vector data
+// TEXT LAYER EDIT COMMAND â€” ultra-light undo for text layer vector data
 // ============================================================================
 
 /// Lightweight undo command for text layer edits.
-/// Stores only vector data (TextLayerData, typically 1–50 KB) instead of
-/// rasterized pixels (~66 MB for a single 4K layer). ~1000× more efficient.
+/// Stores only vector data (TextLayerData, typically 1â€“50 KB) instead of
+/// rasterized pixels (~66 MB for a single 4K layer). ~1000Ã— more efficient.
 pub struct TextLayerEditCommand {
     description: HistoryLabel,
     layer_index: usize,
@@ -1422,7 +1492,7 @@ impl Command for TextLayerEditCommand {
 
     fn memory_size(&self) -> usize {
         // Estimate: struct overhead + serialized sizes of TextLayerData
-        // TextLayerData is mostly Vec<TextBlock> with string data — typically 1-50KB
+        // TextLayerData is mostly Vec<TextBlock> with string data â€” typically 1-50KB
         let before_size = self
             .before
             .blocks
@@ -1626,7 +1696,7 @@ impl HistoryPanel {
             ));
 
             if ui
-                .small_button("ℹ")
+                .small_button("â„¹")
                 .on_hover_text(crate::t!("ui.show_memory_info"))
                 .clicked()
             {
@@ -1652,7 +1722,7 @@ impl HistoryPanel {
             } else {
                 for (i, desc) in history_items.iter().enumerate() {
                     let label = if i == 0 {
-                        format!("▶ {}", crate::i18n::translate_english(desc)) // Current state indicator
+                        format!("â–¶ {}", crate::i18n::translate_english(desc)) // Current state indicator
                     } else {
                         format!("  {}", crate::i18n::translate_english(desc))
                     };

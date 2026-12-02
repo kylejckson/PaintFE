@@ -348,6 +348,8 @@ impl PaintFEApp {
             is_pointer_over_layers_panel: false,
             filter_sender,
             filter_receiver,
+            layer_batch_dialog: None,
+            layer_batch_job: None,
             pending_filter_jobs: 0,
             background_removal_pending: false,
             filter_error: startup_dimension_error
@@ -898,6 +900,7 @@ impl PaintFEApp {
             overlay.interpolation = move_interpolation;
             overlay.anti_aliasing = move_anti_aliasing;
 
+            overlay.remember_initial_transform();
             project.canvas_state.clear_selection();
             self.paste_overlay = Some(overlay);
             self.paste_transform_undo.clear();

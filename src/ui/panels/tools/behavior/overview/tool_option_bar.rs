@@ -164,7 +164,7 @@ impl ToolsPanel {
     }
 
     fn show_move_options(&mut self, ui: &mut egui::Ui) {
-        ui.label(crate::t!("ui.filter_2"));
+        ui.label(crate::t!("ui.filter_2")).on_hover_text(crate::t!("ui.paste_filter_hint"));
         let current = self.move_interpolation;
         egui::ComboBox::from_id_salt("move_tool_filter")
             .selected_text(crate::i18n::translate_english(&current.label()))
@@ -178,7 +178,8 @@ impl ToolsPanel {
                     );
                 }
             });
-        ui.checkbox(&mut self.move_anti_aliasing, crate::t!("ui.anti_aliasing"));
+        ui.checkbox(&mut self.move_anti_aliasing, crate::t!("ui.anti_aliasing"))
+            .on_hover_text(crate::t!("ui.paste_aa_hint"));
     }
 
     /// Show brush tip picker dropdown (grid popup with categories, matching shapes tool pattern)

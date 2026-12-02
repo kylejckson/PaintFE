@@ -53,9 +53,9 @@ pub struct Canvas {
     /// Cached texture for layers below the active layer during overwrite-mode paste preview.
     paste_layers_below_cache: Option<egui::TextureHandle>,
     /// Cached texture for overwrite-mode paste preview of the active layer.
-    paste_overwrite_preview_cache: Option<egui::TextureHandle>,
+    paste_overwrite_preview_cache: Option<(egui::TextureHandle, [u32; 4])>,
     /// Transform represented by the exact overwrite preview texture.
-    paste_overwrite_transform_cache: Option<crate::ops::clipboard::PasteOverlayTransform>,
+    paste_overwrite_transform_cache: Option<(crate::ops::clipboard::PasteOverlayTransform, crate::ops::transform::Interpolation, bool)>,
     /// Static active-layer texture used for the fast approximate overwrite
     /// preview while a transform gesture is in progress.
     paste_overwrite_base_cache: Option<egui::TextureHandle>,

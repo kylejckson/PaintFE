@@ -1593,74 +1593,64 @@ impl Canvas {
                     clipped_painter.image(tex.id(), image_rect, uv, Color32::WHITE);
                 }
 
-                let overwrite_interacting = overlay.active_handle.is_some();
-                if overwrite_interacting {
-                    // Transparent-overwrite semantics require replacement rather
-                    // than ordinary alpha blending. During a gesture, show a fast
-                    // GPU approximation over a cached active layer; the exact
-                    // replacement preview is rebuilt once interaction stops.
-                    if self.paste_overwrite_base_cache.is_none()
-                        && let Some(active_layer) = state.layers.get(state.active_layer_index)
-                    {
-                        let base = active_layer.pixels.to_rgba_image();
-                        let color_image = egui::ColorImage::from_rgba_unmultiplied(
-                            [state.width as usize, state.height as usize],
-                            base.as_raw(),
-                        );
-                        self.paste_overwrite_base_cache = Some(load_canvas_texture(
-                            ui.ctx(),
-                            "paste_overwrite_base",
-                            color_image,
-                            TextureOptions {
-                                magnification: TextureFilter::Nearest,
-                                minification: TextureFilter::Nearest,
-                                ..Default::default()
-                            },
-                        ));
+                if self.paste_overwrite_base_cache.is_none()
+                    && let Some(active_layer) = state.layers.get(state.active_layer_index)
+                {
+                    let base = active_layer.pixels.to_rgba_image();
+                    let image = egui::ColorImage::from_rgba_unmultiplied(
+                        [state.width as usize, state.height as usize], base.as_raw(),
+                    );
+                    self.paste_overwrite_base_cache = Some(load_canvas_texture(
+                        ui.ctx(), "paste_overwrite_base", image, TextureOptions::NEAREST,
+                    ));
+                }
+
+                let transform = (overlay.transform(), overlay.interpolation, overlay.anti_aliasing);
+                if overlay.active_handle.is_none()
+                    && self.paste_overwrite_transform_cache != Some(transform)
+                {
+                    self.paste_overwrite_preview_cache = overlay
+                        .replacement_preview_bounds(state.width, state.height)
+                        .zip(state.layers.get(state.active_layer_index))
+                        .map(|(bounds, layer)| {
+                            let preview = overlay.render_replacement_region(&layer.pixels, bounds);
+                            let image = egui::ColorImage::from_rgba_unmultiplied(
+                                [preview.width() as usize, preview.height() as usize], preview.as_raw(),
+                            );
+                            (load_canvas_texture(ui.ctx(), "paste_overwrite_patch", image, TextureOptions::NEAREST), bounds)
+                        });
+                    self.paste_overwrite_transform_cache = Some(transform);
+                }
+
+                let patch = (overlay.active_handle.is_none())
+                    .then_some(self.paste_overwrite_preview_cache.as_ref()).flatten();
+                let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+                if let Some((texture, [x0, y0, x1, y1])) = patch {
+                    let patch_rect = Rect::from_min_max(
+                        image_rect.min + egui::vec2(*x0 as f32, *y0 as f32) * self.zoom,
+                        image_rect.min + egui::vec2(*x1 as f32, *y1 as f32) * self.zoom,
+                    );
+                    if let Some(base) = self.paste_overwrite_base_cache.as_ref() {
+                        // Only the patch replaces pixels. Keep the surrounding source
+                        // available when the camera moves without re-uploading it.
+                        for outside in [
+                            Rect::from_min_max(image_rect.min, egui::pos2(image_rect.right(), patch_rect.top())),
+                            Rect::from_min_max(egui::pos2(image_rect.left(), patch_rect.bottom()), image_rect.max),
+                            Rect::from_min_max(egui::pos2(image_rect.left(), patch_rect.top()), egui::pos2(patch_rect.left(), patch_rect.bottom())),
+                            Rect::from_min_max(egui::pos2(patch_rect.right(), patch_rect.top()), egui::pos2(image_rect.right(), patch_rect.bottom())),
+                        ] {
+                            if outside.is_positive() {
+                                clipped_painter.with_clip_rect(outside).image(base.id(), image_rect, uv, Color32::WHITE);
+                            }
+                        }
                     }
-                    if let Some(tex) = self.paste_overwrite_base_cache.as_ref() {
-                        let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
-                        clipped_painter.image(tex.id(), image_rect, uv, Color32::WHITE);
+                    clipped_painter.image(texture.id(), patch_rect, uv, Color32::WHITE);
+                } else {
+                    if let Some(base) = self.paste_overwrite_base_cache.as_ref() {
+                        clipped_painter.image(base.id(), image_rect, uv, Color32::WHITE);
                     }
                     overlay.ensure_gpu_texture(ui.ctx());
                     overlay.draw_gpu(&clipped_painter, image_rect, self.zoom);
-                } else if let Some(active_layer) = state.layers.get(state.active_layer_index) {
-                    let transform = overlay.transform();
-                    if self.paste_overwrite_transform_cache != Some(transform)
-                        || self.paste_overwrite_preview_cache.is_none()
-                    {
-                        let base = active_layer.pixels.to_rgba_image();
-                        let preview = overlay.render_replacement_preview(&base);
-                        let color_image = egui::ColorImage::from_rgba_unmultiplied(
-                            [state.width as usize, state.height as usize],
-                            preview.as_raw(),
-                        );
-                        if let Some(ref mut existing) = self.paste_overwrite_preview_cache {
-                            existing.set(
-                                bound_canvas_image(ui.ctx(), color_image),
-                                TextureOptions {
-                                    magnification: TextureFilter::Nearest,
-                                    minification: TextureFilter::Nearest,
-                                    ..Default::default()
-                                },
-                            );
-                        } else {
-                            self.paste_overwrite_preview_cache = Some(load_canvas_texture(
-                                ui.ctx(),
-                                "paste_overwrite_preview",
-                                color_image,
-                                TextureOptions {
-                                    magnification: TextureFilter::Nearest,
-                                    minification: TextureFilter::Nearest,
-                                    ..Default::default()
-                                },
-                            ));
-                        }
-                        self.paste_overwrite_transform_cache = Some(transform);
-                    }
-                    let tex = self.paste_overwrite_preview_cache.as_ref().unwrap().id();
-                    let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
-                    clipped_painter.image(tex, image_rect, uv, Color32::WHITE);
                 }
             } else {
                 self.paste_layers_below_cache = None;

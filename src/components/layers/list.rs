@@ -6,7 +6,33 @@ impl LayersPanel {
             self.thumbnail_project_id = Some(project_id);
             self.thumbnail_cache.clear();
             self.last_layer_count = 0;
+            self.drag_state = DragState::default();
+            self.peek_state = PeekState::default();
+            self.rename_state = RenameState::default();
+            self.folder_rename_state = FolderRenameState::default();
+            self.selected_folder = None;
+            self.settings_state = LayerSettingsState::default();
         }
+    }
+
+    pub(crate) fn previous_document(&self, current: uuid::Uuid) -> Option<uuid::Uuid> {
+        self.thumbnail_project_id.filter(|previous| *previous != current)
+    }
+
+    pub(crate) fn finish_visibility_gesture(&mut self, state: &mut CanvasState) {
+        if !self.peek_state.is_peeking && !self.peek_state.is_soloed {
+            return;
+        }
+        let saved = if self.peek_state.is_soloed {
+            &self.peek_state.solo_saved_visibility
+        } else {
+            &self.peek_state.saved_visibility
+        };
+        for (layer, &visible) in state.layers.iter_mut().zip(saved) {
+            layer.visible = visible;
+        }
+        self.peek_state = PeekState::default();
+        state.mark_render_dirty(None);
     }
 
     fn folder_color(
@@ -116,9 +142,10 @@ impl LayersPanel {
         if layer_count == 0 {
             return;
         }
-        self.selected_layers.retain(|idx| *idx < layer_count);
-        if self.selected_layers.is_empty() && canvas_state.active_layer_index < layer_count {
-            self.selected_layers.insert(canvas_state.active_layer_index);
+        if self.selected_folder.is_none() {
+            let targets = canvas_state.layer_action_targets(canvas_state.active_layer_index);
+            canvas_state.selected_layer_ids =
+                targets.iter().map(|&index| canvas_state.layers[index].runtime_id).collect();
         }
 
         let row_height = 48.0;
@@ -207,7 +234,12 @@ impl LayersPanel {
         // is larger than the actual overhead (~44px), total content is always
         // ~16px LESS than the window — a resizable egui::Window only grows
         // when content EXCEEDS stored size, so the window never grows.
-        let scroll_h = (ui.available_height() - 60.0).max(80.0);
+        let selection_label_height = if canvas_state.layer_action_targets(canvas_state.active_layer_index).len() > 1 {
+            ui.text_style_height(&egui::TextStyle::Body) + ui.spacing().item_spacing.y
+        } else {
+            0.0
+        };
+        let scroll_h = (ui.available_height() - 60.0 - selection_label_height).max(80.0);
         egui::ScrollArea::vertical()
             .id_salt("layer_scroll")
             .max_height(scroll_h)
@@ -301,7 +333,7 @@ impl LayersPanel {
                         if folders_present {
                             let from_layer_idx = layer_count - 1 - drag_didx;
                             let mut move_indices: Vec<usize> =
-                                self.selected_layers.iter().copied().collect();
+                                canvas_state.layer_action_targets(from_layer_idx);
                             if !move_indices.contains(&from_layer_idx) {
                                 move_indices.push(from_layer_idx);
                             }
@@ -376,14 +408,14 @@ impl LayersPanel {
                                     history,
                                 )
                             {
-                                self.selected_layers = new_selection.into_iter().collect();
+                                canvas_state.selected_layer_ids = new_selection.into_iter().map(|index| canvas_state.layers[index].runtime_id).collect();
                             }
                         } else if target != drag_didx {
                             // Convert display indices to layer indices (display is reversed)
                             let from_layer_idx = layer_count - 1 - drag_didx;
                             let to_layer_idx = layer_count - 1 - target;
                             let mut move_indices: Vec<usize> =
-                                self.selected_layers.iter().copied().collect();
+                                canvas_state.layer_action_targets(from_layer_idx);
                             if !move_indices.contains(&from_layer_idx) {
                                 move_indices.push(from_layer_idx);
                             }
@@ -395,7 +427,7 @@ impl LayersPanel {
                                     canvas_state,
                                     history,
                                 ) {
-                                    self.selected_layers = new_selection.into_iter().collect();
+                                    canvas_state.selected_layer_ids = new_selection.into_iter().map(|index| canvas_state.layers[index].runtime_id).collect();
                                 }
                             } else {
                                 self.move_layer(
@@ -404,8 +436,8 @@ impl LayersPanel {
                                     canvas_state,
                                     history,
                                 );
-                                self.selected_layers.clear();
-                                self.selected_layers.insert(to_layer_idx);
+                                canvas_state.selected_layer_ids.clear();
+                                canvas_state.selected_layer_ids.insert(canvas_state.layers[to_layer_idx].runtime_id);
                             }
                         }
 
@@ -598,11 +630,11 @@ impl LayersPanel {
                             match action {
                                 FolderAction::Select(id) => {
                                     self.selected_folder = Some(id);
-                                    self.selected_layers.clear();
+                                    canvas_state.selected_layer_ids.clear();
                                 }
                                 FolderAction::BeginDrag(id) => {
                                     self.selected_folder = Some(id);
-                                    self.selected_layers.clear();
+                                    canvas_state.selected_layer_ids.clear();
                                     self.drag_state.dragging_folder_id = Some(id);
                                     self.drag_state.dragging_display_idx = None;
                                     self.drag_state.drag_offset_y = 0.0;
@@ -656,7 +688,7 @@ impl LayersPanel {
                                 }
                                 FolderAction::SelectContents(id) => {
                                     self.selected_folder = None;
-                                    self.selected_layers.clear();
+                                    canvas_state.selected_layer_ids.clear();
                                     let mut members: Vec<usize> = canvas_state
                                         .layers
                                         .iter()
@@ -671,7 +703,7 @@ impl LayersPanel {
                                             canvas_state.edit_layer_mask = false;
                                         }
                                         for idx in members.drain(..) {
-                                            self.selected_layers.insert(idx);
+                                            canvas_state.selected_layer_ids.insert(canvas_state.layers[idx].runtime_id);
                                         }
                                     }
                                 }
@@ -730,25 +762,28 @@ impl LayersPanel {
                         is_dragged,
                         is_dragging,
                         drag_enabled,
-                        self.selected_layers.contains(&layer_idx),
+                        canvas_state.selected_layer_ids.contains(&canvas_state.layers[layer_idx].runtime_id),
                     );
 
                     // Handle row click actions
                     if let Some(act) = action {
                         match act {
                             LayerAction::Select { additive } => {
-                                if additive {
-                                    if !self.selected_layers.insert(layer_idx) {
-                                        self.selected_layers.remove(&layer_idx);
-                                        if self.selected_layers.is_empty() {
-                                            self.selected_layers
-                                                .insert(canvas_state.active_layer_index);
+                                let id = canvas_state.layers[layer_idx].runtime_id;
+                                self.selected_folder = None;
+                                if !additive {
+                                    canvas_state.selected_layer_ids.clear();
+                                    canvas_state.selected_layer_ids.insert(id);
+                                    new_active = Some(layer_idx);
+                                } else if !canvas_state.selected_layer_ids.insert(id) {
+                                    if canvas_state.selected_layer_ids.len() > 1 {
+                                        canvas_state.selected_layer_ids.remove(&id);
+                                        if layer_idx == canvas_state.active_layer_index {
+                                            new_active = canvas_state.layers.iter().rposition(|layer|
+                                                canvas_state.selected_layer_ids.contains(&layer.runtime_id));
                                         }
                                     }
-                                } else {
-                                    self.selected_layers.clear();
-                                    self.selected_layers.insert(layer_idx);
-                                    self.selected_folder = None;
+                                } else if canvas_state.selected_layer_ids.len() == 1 {
                                     new_active = Some(layer_idx);
                                 }
                             }
@@ -781,20 +816,14 @@ impl LayersPanel {
                                 self.rename_state.renaming_layer = None;
                             }
                             LayerAction::ToggleVisibility => {
-                                let was_visible = canvas_state.layers[layer_idx].visible;
-                                canvas_state.layers[layer_idx].visible = !was_visible;
-                                history.push(Box::new(LayerOpCommand::new(
-                                    LayerOperation::Visibility {
-                                        index: layer_idx,
-                                        was_visible,
-                                    },
-                                )));
-                                self.mark_full_dirty(canvas_state);
+                                let targets = canvas_state.layer_action_targets(layer_idx);
+                                let visible = !canvas_state.layers[layer_idx].visible;
+                                self.set_selected_visibility(&targets, visible, canvas_state, history);
                             }
                             LayerAction::BeginDrag => {
-                                if !self.selected_layers.contains(&layer_idx) {
-                                    self.selected_layers.clear();
-                                    self.selected_layers.insert(layer_idx);
+                                if !canvas_state.selected_layer_ids.contains(&canvas_state.layers[layer_idx].runtime_id) {
+                                    canvas_state.selected_layer_ids.clear();
+                                    canvas_state.selected_layer_ids.insert(canvas_state.layers[layer_idx].runtime_id);
                                     self.selected_folder = None;
                                     new_active = Some(layer_idx);
                                 }
@@ -815,6 +844,21 @@ impl LayersPanel {
                     // Handle context menu actions
                     if let Some(ctx_act) = context_action {
                         match ctx_act {
+                            ContextAction::SelectAllLayers => {
+                                self.selected_folder = None;
+                                canvas_state.selected_layer_ids = canvas_state.layers.iter().map(|layer| layer.runtime_id).collect();
+                            }
+                            ContextAction::SelectRange => {
+                                self.selected_folder = None;
+                                let anchor = canvas_state.active_layer_index;
+                                canvas_state.selected_layer_ids = canvas_state.layers
+                                    [anchor.min(layer_idx)..=anchor.max(layer_idx)].iter()
+                                    .map(|layer| layer.runtime_id).collect();
+                            }
+                            ContextAction::ShowSelected | ContextAction::HideSelected => {
+                                let targets = canvas_state.layer_action_targets(layer_idx);
+                                self.set_selected_visibility(&targets, matches!(ctx_act, ContextAction::ShowSelected), canvas_state, history);
+                            }
                             ContextAction::AddNew => {
                                 canvas_state.active_layer_index = layer_idx;
                                 self.selected_folder = None;
@@ -1017,7 +1061,7 @@ impl LayersPanel {
                     }
                 }
                 if let Some(merge_idx) = layer_to_merge {
-                    self.merge_down(merge_idx, canvas_state, history);
+                    self.request_merge_target_layers(merge_idx, canvas_state, history);
                 }
                 if layer_to_flatten {
                     self.flatten_image(canvas_state, history);
@@ -1053,10 +1097,10 @@ impl LayersPanel {
                     self.set_layer_folder(layer_idx, folder_id, canvas_state, history);
                 }
                 if let Some(dup_idx) = layer_to_duplicate {
-                    self.duplicate_layer(dup_idx, canvas_state, history);
+                    self.duplicate_target_layers(dup_idx, canvas_state, history);
                 }
                 if let Some(del_idx) = layer_to_delete {
-                    self.delete_layer(del_idx, canvas_state, history);
+                    self.delete_target_layers(del_idx, canvas_state, history);
                 }
                 if let Some(rast_idx) = layer_to_rasterize {
                     self.rasterize_text_layer(rast_idx, canvas_state, history);
@@ -1617,7 +1661,7 @@ impl LayersPanel {
 
         // Row click handling (select layer) — only when not dragging
         if !is_any_dragging && row_response.clicked() && action.is_none() {
-            let additive = ui.input(|i| i.modifiers.shift);
+            let additive = ui.input(|i| i.modifiers.shift || i.modifiers.command);
             action = Some(LayerAction::Select { additive });
         }
 
@@ -1739,15 +1783,18 @@ impl LayersPanel {
                 ui.close();
             }
             ui.separator();
-            if layer_idx > 0 {
-                if assets
-                    .menu_item(ui, Icon::MergeDown, &t!("layer.merge_down"))
-                    .clicked()
+            let targets = canvas_state.layer_action_targets(layer_idx);
+            let multiple = targets.len() > 1;
+            if multiple || layer_idx > 0 {
+                let label = if multiple { t!("layer.merge_selected") } else { t!("layer.merge_down") };
+                let can_merge = !multiple || Self::can_merge_selected(canvas_state, &targets);
+                if ui.add_enabled_ui(can_merge, |ui| assets.menu_item(ui, Icon::MergeDown, &label))
+                    .inner.on_disabled_hover_text(t!("layer.merge_selected_limit")).clicked()
                 {
                     context_action = Some(ContextAction::MergeDown);
                     ui.close();
                 }
-                if assets
+                if !multiple && assets
                     .menu_item(
                         ui,
                         HistoryAction::MergeMask.icon(),
@@ -1975,6 +2022,26 @@ impl LayersPanel {
                 }
             }
             ui.separator();
+            if assets.menu_item(ui, Icon::Layers, &t!("layer.select_all_layers")).clicked() {
+                context_action = Some(ContextAction::SelectAllLayers);
+                ui.close();
+            }
+            if layer_idx != canvas_state.active_layer_index
+                && assets.menu_item(ui, Icon::Layers, &t!("layer.select_layer_range")).clicked()
+            {
+                context_action = Some(ContextAction::SelectRange);
+                ui.close();
+            }
+            if multiple {
+                if assets.menu_item(ui, Icon::Visible, &t!("layer.show_selected")).clicked() {
+                    context_action = Some(ContextAction::ShowSelected);
+                    ui.close();
+                }
+                if assets.menu_item(ui, Icon::Hidden, &t!("layer.hide_selected")).clicked() {
+                    context_action = Some(ContextAction::HideSelected);
+                    ui.close();
+                }
+            }
             if assets
                 .menu_item(ui, Icon::Rename, &t!("layer.rename_layer"))
                 .clicked()
@@ -2191,6 +2258,11 @@ impl LayersPanel {
     ) {
         ui.separator();
 
+        let targets = canvas_state.layer_action_targets(canvas_state.active_layer_index);
+        if targets.len() > 1 {
+            ui.label(t!("layer.selected_count").replace("{count}", &targets.len().to_string()));
+        }
+
         // All actions in one row: New, Delete, Duplicate, Merge, Flatten, Options + count
         ui.horizontal(|ui| {
             // New Layer
@@ -2215,17 +2287,20 @@ impl LayersPanel {
                 .clicked()
                 && has_active_layer
             {
-                self.duplicate_layer(canvas_state.active_layer_index, canvas_state, history);
+                self.duplicate_target_layers(canvas_state.active_layer_index, canvas_state, history);
             }
 
             // Merge Down
-            let can_merge = canvas_state.active_layer_index > 0;
-            if assets
-                .icon_button_enabled(ui, Icon::MergeDown, can_merge)
-                .clicked()
-                && can_merge
-            {
-                self.merge_down(canvas_state.active_layer_index, canvas_state, history);
+            let multiple = targets.len() > 1;
+            let can_merge = if multiple { Self::can_merge_selected(canvas_state, &targets) } else { canvas_state.active_layer_index > 0 };
+            let merge = assets.icon_button_enabled(ui, Icon::MergeDown, can_merge);
+            let merge = if multiple {
+                merge.on_hover_text(t!("layer.merge_selected")).on_disabled_hover_text(t!("layer.merge_selected_limit"))
+            } else {
+                merge
+            };
+            if merge.clicked() && can_merge {
+                self.request_merge_target_layers(canvas_state.active_layer_index, canvas_state, history);
             }
 
             // Flatten Image

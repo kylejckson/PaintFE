@@ -302,7 +302,9 @@ fn mirror_handle_drag_changes_axis_without_creating_a_stroke() {
     let axis = app.projects[0].canvas_state.mirror_axis_positions().0;
     let start = egui::pos2(image.left() + axis * 8.0, visible.top() + 12.0);
     let end = start + egui::vec2(24.0, 0.0);
-    let before = app.projects[0].canvas_state.layers[0].pixels.to_rgba_image();
+    let before = app.projects[0].canvas_state.layers[0]
+        .pixels
+        .to_rgba_image();
     let history = app.projects[0].history.undo_count();
     editor_frame(
         &mut app,
@@ -319,7 +321,10 @@ fn mirror_handle_drag_changes_axis_without_creating_a_stroke() {
     assert_eq!(axes.0, axis + 3.0);
     assert_eq!(state.layers[0].pixels.to_rgba_image(), before);
     assert_eq!(app.projects[0].history.undo_count(), history);
-    assert_eq!(state.mirror_mode.positions_about(12.0, 10.0, axes).data[1], (2.0 * axes.0 - 12.0, 10.0));
+    assert_eq!(
+        state.mirror_mode.positions_about(12.0, 10.0, axes).data[1],
+        (2.0 * axes.0 - 12.0, 10.0)
+    );
 }
 
 #[test]
@@ -728,4 +733,115 @@ fn rectangle_drag_keeps_the_press_origin_when_motion_and_release_share_a_frame()
         app.projects[0].canvas_state.selection_mask_bounds(),
         Some((4, 3, 13, 12))
     );
+}
+
+#[test]
+fn move_pixels_263_reset_pending_undo_and_commit_keep_feathered_selection() {
+    use image::{GrayImage, Luma};
+    let mut app = app();
+    let ctx = context();
+    app.settings.undo_tool_adjustments = false;
+    let project = &mut app.projects[0];
+    let state = &mut project.canvas_state;
+    let mut mask = GrayImage::new(state.width, state.height);
+    mask.put_pixel(2, 2, Luma([255]));
+    mask.put_pixel(3, 2, Luma([128]));
+    mask.put_pixel(2, 3, Luma([255]));
+    let before = state.layers[0].pixels.to_rgba_image();
+    project
+        .history
+        .push(Box::new(crate::components::history::SelectionCommand::new(
+            HistoryAction::Lasso.label("Selection"),
+            None,
+            Some(mask.clone()),
+        )));
+    state.selection_mask = Some(mask.clone());
+
+    assert!(app.begin_move_pixels_overlay(false));
+    let overlay = app.paste_overlay.as_mut().unwrap();
+    let initial = overlay.transform();
+    overlay.center.x += 7.0;
+    overlay.scale_y = 1.7;
+    overlay.set_rotation(0.2);
+    overlay.reset_transform();
+    assert_eq!(overlay.transform(), initial);
+    assert!(overlay.pending_transform_checkpoint.is_some());
+    app.perform_undo();
+    assert!(app.paste_overlay.is_none());
+    assert_eq!(app.projects[0].history.undo_count(), 1);
+    assert_eq!(
+        app.projects[0].canvas_state.selection_mask,
+        Some(mask.clone())
+    );
+
+    assert!(app.begin_move_pixels_overlay(false));
+    app.paste_overlay.as_mut().unwrap().center.x += 7.0;
+    app.commit_paste_overlay(true);
+    let state = &app.projects[0].canvas_state;
+    let moved = state.selection_mask.clone().unwrap();
+    assert_eq!(moved.get_pixel(9, 2)[0], 255);
+    assert_eq!(moved.get_pixel(10, 2)[0], 128);
+    assert_eq!(moved.get_pixel(10, 3)[0], 0);
+    assert_eq!(moved.get_pixel(2, 2)[0], 0);
+
+    app.perform_undo();
+    assert_eq!(
+        app.projects[0].canvas_state.layers[0]
+            .pixels
+            .to_rgba_image(),
+        before
+    );
+    assert_eq!(app.projects[0].canvas_state.selection_mask, Some(mask));
+    app.perform_redo();
+    assert_eq!(app.projects[0].canvas_state.selection_mask, Some(moved));
+    let _ = editor_frame(&mut app, &ctx, vec![]);
+}
+
+#[test]
+fn paste_263_camera_motion_reuses_source_and_replacement_textures() {
+    for overwrite in [false, true] {
+        let mut app = app();
+        let ctx = context();
+        let size = (512, 384);
+        app.projects[0].canvas_state = CanvasState::new(size.0, size.1);
+        let image = image::RgbaImage::from_fn(40, 24, |x, _| {
+            image::Rgba([180, 0, 60, if x < 12 { 0 } else { 255 }])
+        });
+        let mut overlay = crate::ops::clipboard::PasteOverlay::new(image, size.0, size.1);
+        overlay.overwrite_transparent_pixels = overwrite;
+        app.paste_overlay = Some(overlay);
+        let first = editor_frame(&mut app, &ctx, vec![]);
+        let find = |name| {
+            first
+                .textures_delta
+                .set
+                .iter()
+                .find_map(|(id, _)| {
+                    ctx.tex_manager()
+                        .read()
+                        .meta(*id)
+                        .is_some_and(|meta| meta.name == name)
+                        .then_some(*id)
+                })
+                .unwrap()
+        };
+        let texture = find(if overwrite {
+            "paste_overwrite_patch"
+        } else {
+            "paste_overlay_gpu"
+        });
+        for zoom in [4.0, 7.5, 10.0, 2.0] {
+            app.canvas
+                .set_view_state(zoom, egui::vec2(zoom * 6.0, zoom * -9.0));
+            let frame = editor_frame(&mut app, &ctx, vec![]);
+            assert!(
+                !frame
+                    .textures_delta
+                    .set
+                    .iter()
+                    .any(|(id, _)| *id == texture)
+            );
+            assert!(!frame.textures_delta.free.contains(&texture));
+        }
+    }
 }

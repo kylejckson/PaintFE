@@ -136,6 +136,7 @@ fn layer_operation_identity_ignores_names_and_tracks_direction_and_visibility() 
         (
             LayerOperation::Add {
                 index: 0,
+                runtime_id: uuid::Uuid::nil(),
                 name: "Gradient Selection Text".into(),
                 width: 1,
                 height: 1,

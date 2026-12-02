@@ -267,6 +267,9 @@ impl PaintFEApp {
             return false;
         }
         self.finish_pending_paint_stroke();
+        if self.try_start_layer_batch(ctx, action) {
+            return true;
+        }
         match action {
             BindableAction::NewFile => {
                 self.new_file_dialog.load_clipboard_dimensions();
@@ -348,7 +351,7 @@ impl PaintFEApp {
                 self.commit_pending_tool_history();
                 if let Some(project) = self.projects.get_mut(self.active_project_index) {
                     let index = project.canvas_state.active_layer_index;
-                    self.layers_panel.duplicate_layer(index, &mut project.canvas_state, &mut project.history);
+                    self.layers_panel.duplicate_target_layers(index, &mut project.canvas_state, &mut project.history);
                 }
             }
             BindableAction::Menu(crate::config::commands::MenuCommand::EditPasteAsLayer) => {

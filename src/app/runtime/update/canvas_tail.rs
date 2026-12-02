@@ -5,7 +5,7 @@ impl PaintFEApp {
         root_ui: &mut egui::Ui,
         modal_open: bool,
     ) {
-        let modal_open = modal_open || self.document_modal_open();
+        let modal_open = modal_open || self.document_modal_open() || crate::ui::help::is_open(ctx);
         if let Some(mask) = self.pending_selection_reassert.take()
             && let Some(project) = self.active_project_mut()
         {
@@ -152,7 +152,8 @@ impl PaintFEApp {
                                 ui.add_space(6.0);
 
                                 // Filter mode
-                                ui.label(crate::t!("ui.filter_2"));
+                                ui.label(crate::t!("ui.filter_2"))
+                                    .on_hover_text(crate::t!("ui.paste_filter_hint"));
                                 let current_interp = overlay.interpolation;
                                 egui::ComboBox::from_id_salt("ctx_paste_filter")
                                     .selected_text(current_interp.label())
@@ -180,6 +181,7 @@ impl PaintFEApp {
                                         &mut overlay.anti_aliasing,
                                         crate::t!("ui.anti_aliasing"),
                                     )
+                                    .on_hover_text(crate::t!("ui.paste_aa_hint"))
                                     .changed()
                                 {
                                     self.tools_panel.move_anti_aliasing = overlay.anti_aliasing;
@@ -205,29 +207,22 @@ impl PaintFEApp {
                                     cancel_selection_rotation = ui.button(crate::t!("common.cancel")).clicked();
                                 }
 
+                                ui.add_space(6.0);
                                 // Position info
-                                let (content_w, content_h) = overlay.content_size();
+                                let (x, y, width, height) = overlay.raster_geometry();
                                 ui.label(crate::i18n::format_translation(
                                     "ui.x_0_y_1_w_2_h_3_rot_4",
                                     &[
                                         (
                                             "0",
-                                            format!(
-                                                "{:.0}",
-                                                overlay.center.x
-                                                    - content_w as f32 * overlay.scale_x / 2.0
-                                            ),
+                                            format!("{x:.0}"),
                                         ),
                                         (
                                             "1",
-                                            format!(
-                                                "{:.0}",
-                                                overlay.center.y
-                                                    - content_h as f32 * overlay.scale_y / 2.0
-                                            ),
+                                            format!("{y:.0}"),
                                         ),
-                                        ("2", format!("{:.0}", content_w as f32 * overlay.scale_x)),
-                                        ("3", format!("{:.0}", content_h as f32 * overlay.scale_y)),
+                                        ("2", width.to_string()),
+                                        ("3", height.to_string()),
                                         ("4", format!("{:.1}", overlay.rotation.to_degrees())),
                                     ],
                                 ));
@@ -240,11 +235,7 @@ impl PaintFEApp {
                                     .on_hover_text(crate::t!("ui.reset_all_transforms_and_crop"))
                                     .clicked()
                                 {
-                                    overlay.rotation = 0.0;
-                                    overlay.scale_x = 1.0;
-                                    overlay.scale_y = 1.0;
-                                    overlay.anchor_offset = egui::Vec2::ZERO;
-                                    overlay.reset_crop();
+                                    overlay.reset_transform();
                                 }
                             } else {
                                 let ctx_primary = self.colors_panel.get_primary_color();
@@ -569,85 +560,18 @@ impl PaintFEApp {
                                 }) {
                                     return;
                                 }
-                                // Commit the overlay as one undoable operation.
-                                let select_mask = self.paste_overlay.as_ref().map(|overlay| {
-                                    overlay.solid_bounds_selection_mask(
-                                        project.canvas_state.width,
-                                        project.canvas_state.height,
-                                    )
-                                });
-                                let select_bounds =
-                                    self.paste_overlay.as_ref().and_then(|overlay| {
-                                        overlay.transformed_bounds(
-                                            project.canvas_state.width,
-                                            project.canvas_state.height,
-                                        )
-                                    });
-                                let selection_rotation = self.paste_overlay.as_ref().is_some_and(|overlay| overlay.selection_rotation);
-                                let mut committed_history = None;
+                                let needs_mask = action == crate::canvas::PasteAction::CommitAndCrop;
                                 if let Some(overlay) = self.paste_overlay.take() {
                                     self.paste_transform_undo.clear();
                                     self.paste_transform_redo.clear();
-                                    let desc = if overlay.selection_rotation {
-                                        HistoryAction::RotateCw.label("Rotate Selection")
-                                    } else if self.is_move_pixels_active {
-                                        HistoryAction::MovePixels.label("Move Pixels")
-                                    } else {
-                                        HistoryAction::Paste.label("Paste")
-                                    };
-                                    let move_before = if self.is_move_pixels_active {
-                                        self.move_pixels_before.take()
-                                    } else {
-                                        None
-                                    };
-                                    let mut cmd = move_before
-                                        .map(|before| (desc.clone(), before))
-                                        .or_else(|| {
-                                            Some((
-                                                desc,
-                                                crate::components::history::CanvasSnapshot::capture(
-                                                    &project.canvas_state,
-                                                ),
-                                            ))
-                                        });
-                                    project.canvas_state.clear_preview_state();
-                                    overlay.commit(&mut project.canvas_state);
-                                    committed_history = cmd.take();
-                                    project.mark_dirty();
-                                }
-                                self.is_move_pixels_active = false;
-
-                                // Selection after commit: "Commit & Select" always
-                                // leaves the pasted region selected; plain Commit
-                                // honours the "Select the pasted image after pasting"
-                                // preference (off by default). "Commit & Crop" needs
-                                // the mask only to define the crop bounds.
-                                let needs_mask =
-                                    action == crate::canvas::PasteAction::CommitAndCrop;
-                                let keep_selection = action
-                                    == crate::canvas::PasteAction::CommitAndSelect
-                                    || (action == crate::canvas::PasteAction::Commit
-                                        && (selection_rotation || self.settings.select_after_paste));
-                                project.canvas_state.selection_mask =
-                                    if needs_mask || keep_selection {
-                                        select_mask
-                                    } else {
-                                        None
-                                    };
-                                if let Some(mask) = project.canvas_state.selection_mask.as_mut()
-                                    && let Some((x0, y0, x1, y1)) = select_bounds
-                                {
-                                    for y in y0..y1 {
-                                        for x in x0..x1 {
-                                            mask.put_pixel(x, y, image::Luma([255u8]));
-                                        }
-                                    }
-                                }
-                                project.canvas_state.invalidate_selection_overlay();
-                                project.canvas_state.mark_dirty(None);
-                                if let Some((desc, before)) = committed_history {
-                                    let after = crate::components::history::CanvasSnapshot::capture(&project.canvas_state);
-                                    project.history.push(Box::new(SnapshotCommand::from_snapshots(desc, before, after)));
+                                    let move_before = self.move_pixels_before.take();
+                                    self.is_move_pixels_active = false;
+                                    let keep_selection = action == crate::canvas::PasteAction::CommitAndSelect
+                                        || (action == crate::canvas::PasteAction::Commit
+                                            && (move_before.is_some() || overlay.selection_rotation || self.settings.select_after_paste));
+                                    self.pending_selection_reassert = Self::apply_paste_transform(
+                                        project, overlay, move_before, keep_selection, needs_mask,
+                                    );
                                 }
                                 if needs_mask {
                                     // Second undo step: crop the canvas to the (possibly
@@ -668,9 +592,6 @@ impl PaintFEApp {
                                     cmd.set_after(&project.canvas_state);
                                     project.history.push(Box::new(cmd));
                                     project.mark_dirty();
-                                } else if keep_selection {
-                                    self.pending_selection_reassert =
-                                        project.canvas_state.selection_mask.clone();
                                 }
                             }
                             crate::canvas::PasteAction::Cancel => {

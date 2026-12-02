@@ -249,6 +249,8 @@ pub struct PaintFEApp {
     // Async filter pipeline
     filter_sender: mpsc::Sender<FilterResult>,
     filter_receiver: mpsc::Receiver<FilterResult>,
+    layer_batch_dialog: Option<LayerBatchDialog>,
+    layer_batch_job: Option<LayerBatchJob>,
     /// When > 0, a background filter job is in progress; show spinner.
     pending_filter_jobs: usize,
     background_removal_pending: bool,

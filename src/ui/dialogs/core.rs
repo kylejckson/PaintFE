@@ -30,6 +30,7 @@ use super::effects::*;
 pub enum ActiveDialog {
     #[default]
     None,
+    LayerBatch,
     AddBrushTip(AddBrushTipDialog),
     AddShape(AddShapeDialog),
     ResizeImage(ResizeImageDialog),
@@ -107,6 +108,7 @@ impl ActiveDialog {
     pub fn name(&self) -> &'static str {
         match self {
             ActiveDialog::None => "None",
+            ActiveDialog::LayerBatch => "LayerBatch",
             ActiveDialog::AddBrushTip(_) => "AddBrushTip",
             ActiveDialog::AddShape(_) => "AddShape",
             ActiveDialog::ResizeImage(_) => "ResizeImage",
@@ -668,7 +670,7 @@ impl ActiveDialog {
     pub fn history_action(&self) -> Option<crate::components::history::HistoryAction> {
         use crate::components::history::HistoryAction;
         match self {
-            Self::None | Self::AddBrushTip(_) | Self::AddShape(_) => None,
+            Self::None | Self::LayerBatch | Self::AddBrushTip(_) | Self::AddShape(_) => None,
             Self::ResizeImage(..) => Some(HistoryAction::ResizeImage),
             Self::PrintResolution(..) => Some(HistoryAction::PrintResolution),
             Self::ResizeCanvas(..) => Some(HistoryAction::ResizeCanvas),

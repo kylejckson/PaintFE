@@ -536,7 +536,7 @@ fn layer_mask_actions_use_the_actual_layer_menu_dispatcher() {
         crate::ops::canvas_ops::add_layer_mask_reveal_all(&mut app.projects[0].canvas_state, 0);
         app.projects[0].canvas_state.selection_mask =
             Some(GrayImage::from_pixel(32, 24, Luma([127])));
-        app.handle_layer_app_action(action);
+        app.handle_layer_app_action(&context(), action);
         assert_history_roundtrip(&mut app, expected);
     }
 }

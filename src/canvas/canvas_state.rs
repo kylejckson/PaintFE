@@ -11,6 +11,8 @@ pub struct CanvasState {
     pub layer_folders: Vec<LayerFolder>,
     pub next_layer_folder_id: u64,
     pub active_layer_index: usize,
+    /// Document-local Layers panel selection. An empty set means the active layer.
+    pub selected_layer_ids: std::collections::HashSet<uuid::Uuid>,
     pub edit_layer_mask: bool,
     pub width: u32,
     pub height: u32,
@@ -162,6 +164,7 @@ impl CanvasState {
             layer_folders: Vec::new(),
             next_layer_folder_id: 1,
             active_layer_index: 0,
+            selected_layer_ids: Default::default(),
             edit_layer_mask: false,
             width,
             height,
@@ -226,6 +229,22 @@ impl CanvasState {
         self.layer_folders
             .iter()
             .find(|folder| folder.id == folder_id)
+    }
+
+    pub(crate) fn layer_action_targets(&self, row: usize) -> Vec<usize> {
+        let Some(layer) = self.layers.get(row) else {
+            return Vec::new();
+        };
+        if !self.selected_layer_ids.contains(&layer.runtime_id) {
+            return vec![row];
+        }
+        self.layers
+            .iter()
+            .enumerate()
+            .filter_map(|(index, layer)| {
+                self.selected_layer_ids.contains(&layer.runtime_id).then_some(index)
+            })
+            .collect()
     }
 
     pub fn layer_folder_mut(&mut self, folder_id: u64) -> Option<&mut LayerFolder> {
@@ -550,7 +569,6 @@ impl CanvasState {
         self.composite_viewport_with_preview(viewport, true)
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn composite_committed(&self) -> RgbaImage {
         self.composite_viewport_with_preview(None, false)
     }

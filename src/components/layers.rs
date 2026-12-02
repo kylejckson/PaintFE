@@ -98,6 +98,7 @@ struct DragState {
 #[derive(Debug, Clone)]
 pub enum LayerAppAction {
     ImportFromFile,
+    MergeSelected(Vec<uuid::Uuid>),
     FlipHorizontal,
     FlipVertical,
     RotateScale,
@@ -124,7 +125,6 @@ pub struct LayersPanel {
     rename_state: RenameState,
     folder_rename_state: FolderRenameState,
     drag_state: DragState,
-    selected_layers: HashSet<usize>,
     selected_folder: Option<u64>,
     /// Thumbnail generations are document-local, so indices alone cannot identify them.
     thumbnail_project_id: Option<uuid::Uuid>,
@@ -143,6 +143,7 @@ pub struct LayersPanel {
 include!("layers/list.rs");
 include!("layers/settings.rs");
 include!("layers/operations.rs");
+include!("layers/batch.rs");
 #[cfg(test)]
 mod history_tests;
 
@@ -157,6 +158,10 @@ enum LayerAction {
 
 /// Actions from context menu
 enum ContextAction {
+    SelectAllLayers,
+    SelectRange,
+    ShowSelected,
+    HideSelected,
     AddNew,
     AddNewTextLayer,
     AddAdjustment,

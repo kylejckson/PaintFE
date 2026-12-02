@@ -432,6 +432,7 @@ impl PaintFEApp {
                 p.history
                     .push(Box::new(LayerOpCommand::new(LayerOperation::Add {
                         index,
+                        runtime_id: st.layers[index].runtime_id,
                         name,
                         width: st.width,
                         height: st.height,

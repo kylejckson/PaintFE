@@ -54,6 +54,7 @@ impl LayersPanel {
         // Record history
         history.push(Box::new(LayerOpCommand::new(LayerOperation::Add {
             index: insert_idx,
+            runtime_id: canvas_state.layers[insert_idx].runtime_id,
             name: layer_name,
             width: canvas_state.width,
             height: canvas_state.height,
@@ -94,6 +95,7 @@ impl LayersPanel {
             HistoryAction::AddTextLayer,
             LayerOperation::Add {
                 index: insert_idx,
+                runtime_id: canvas_state.layers[insert_idx].runtime_id,
                 name: layer_name,
                 width: canvas_state.width,
                 height: canvas_state.height,
@@ -472,7 +474,7 @@ impl LayersPanel {
         canvas_state: &mut CanvasState,
         history: &mut HistoryManager,
     ) {
-        self.delete_layer(canvas_state.active_layer_index, canvas_state, history);
+        self.delete_target_layers(canvas_state.active_layer_index, canvas_state, history);
     }
 
     fn delete_layer(
@@ -487,6 +489,8 @@ impl LayersPanel {
 
         // Capture layer data before deletion for undo
         let layer = &canvas_state.layers[layer_idx];
+        let runtime_id = layer.runtime_id;
+        let blend_mode = layer.blend_mode;
         let pixels = layer.pixels.clone();
         let mask = layer.mask.clone();
         let mask_enabled = layer.mask_enabled;
@@ -544,6 +548,8 @@ impl LayersPanel {
         } else {
             history.push(Box::new(LayerOpCommand::new(LayerOperation::Delete {
                 index: layer_idx,
+                runtime_id,
+                blend_mode,
                 pixels,
                 mask,
                 mask_enabled,
@@ -564,22 +570,12 @@ impl LayersPanel {
         self.mark_full_dirty(canvas_state);
     }
 
-    pub(crate) fn duplicate_layer(
-        &mut self,
-        layer_idx: usize,
-        canvas_state: &mut CanvasState,
-        history: &mut HistoryManager,
-    ) {
-        if layer_idx >= canvas_state.layers.len() {
-            return;
-        }
-
-        let source = &canvas_state.layers[layer_idx];
+    fn clone_layer_for_duplicate(source: &Layer) -> Layer {
         let new_name = format!("{} copy", source.name);
         let mut new_layer = Layer::new(
             new_name.clone(),
-            canvas_state.width,
-            canvas_state.height,
+            source.pixels.width(),
+            source.pixels.height(),
             Rgba([0, 0, 0, 0]),
         );
         new_layer.pixels = source.pixels.clone();
@@ -595,6 +591,22 @@ impl LayersPanel {
         new_layer.source_metadata = source.source_metadata.clone();
         new_layer.webp_frame_compression = source.webp_frame_compression;
         new_layer.deep_pixels = source.deep_pixels.clone();
+
+        new_layer
+    }
+
+    pub(crate) fn duplicate_layer(
+        &mut self,
+        layer_idx: usize,
+        canvas_state: &mut CanvasState,
+        history: &mut HistoryManager,
+    ) {
+        if layer_idx >= canvas_state.layers.len() {
+            return;
+        }
+
+        let new_layer = Self::clone_layer_for_duplicate(&canvas_state.layers[layer_idx]);
+        let new_name = new_layer.name.clone();
 
         let new_index = layer_idx + 1;
 
@@ -619,6 +631,7 @@ impl LayersPanel {
         // Record history
         history.push(Box::new(LayerOpCommand::new(LayerOperation::Duplicate {
             source_index: layer_idx,
+            runtime_id: canvas_state.layers[new_index].runtime_id,
             blend_mode: canvas_state.layers[new_index].blend_mode,
             new_index,
             pixels,
@@ -891,6 +904,9 @@ impl LayersPanel {
             }
             self.thumbnail_cache.clear();
             self.pending_gpu_clear = true;
+            self.mark_full_dirty(canvas_state);
+            snap_cmd.set_after(canvas_state);
+            history.push(Box::new(snap_cmd));
             return;
         }
 

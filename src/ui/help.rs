@@ -1,5 +1,37 @@
 pub const DOCUMENTATION_URL: &str = "https://paintfe.com/docs";
 
+const ABOUT_ID: &str = "paintfe_about";
+
+pub fn about_title() -> String {
+    format!("{} PaintFE", crate::t!("ui.about"))
+}
+
+pub fn open_about(ctx: &egui::Context) {
+    ctx.data_mut(|data| data.insert_temp(egui::Id::new(ABOUT_ID), true));
+}
+
+pub fn show_about(ctx: &egui::Context) {
+    let id = egui::Id::new(ABOUT_ID);
+    if !ctx.data(|data| data.get_temp::<bool>(id).unwrap_or(false)) {
+        return;
+    }
+    const VERSION: &str = env!("CARGO_PKG_VERSION");
+    let response = egui::Modal::new(id).show(ctx, |ui| {
+        ui.heading(about_title());
+        ui.horizontal(|ui| {
+            ui.label(crate::t!("ui.version"));
+            ui.label(VERSION);
+            if ui.button(crate::t!("help.copy_version")).clicked() {
+                ctx.copy_text(VERSION.to_owned());
+            }
+        });
+        ui.button(crate::t!("common.ok")).clicked()
+    });
+    if response.inner || response.should_close() {
+        ctx.data_mut(|data| data.remove::<bool>(id));
+    }
+}
+
 const SECTIONS: [(&str, &str); 6] = [
     ("help.start.open", "help.start.open_body"),
     ("help.start.navigate", "help.start.navigate_body"),
@@ -26,8 +58,10 @@ pub fn open(ctx: &egui::Context) {
 }
 
 pub fn is_open(ctx: &egui::Context) -> bool {
-    ctx.data(|data| data.get_temp::<bool>(egui::Id::new("quick_start_open")))
-        .unwrap_or(false)
+    ctx.data(|data| {
+        ["quick_start_open", ABOUT_ID].into_iter().any(|id|
+            data.get_temp::<bool>(egui::Id::new(id)).unwrap_or(false))
+    })
 }
 
 pub fn show(ctx: &egui::Context) -> Option<HelpResponse> {

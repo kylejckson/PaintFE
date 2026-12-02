@@ -169,6 +169,8 @@ impl PaintFEApp {
             }
         }
 
+        self.poll_layer_batch(ctx);
+
         // --- Poll async filter results ---
         while let Ok(result) = self.filter_receiver.try_recv() {
             self.pending_filter_jobs = self.pending_filter_jobs.saturating_sub(1);

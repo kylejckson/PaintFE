@@ -42,7 +42,8 @@ impl PaintFEApp {
     /// Route the active dialog to its category handler. Returns true when the
     /// dialog was handled.
     fn process_dialog_dispatch(&mut self, ctx: &egui::Context, dialog: &mut ActiveDialog) -> bool {
-        self.process_brush_tip_dialog(ctx, dialog)
+        self.process_layer_batch_dialog(ctx, dialog)
+            || self.process_brush_tip_dialog(ctx, dialog)
             || self.process_canvas_and_transform_dialog(ctx, dialog)
             || self.process_adjustments_dialog(ctx, dialog)
             || self.process_blur_dialog(ctx, dialog)

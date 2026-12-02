@@ -47,6 +47,10 @@ impl PaintFEApp {
                 return;
             }
         }
+        if self.is_move_pixels_active && self.paste_overlay.is_some() {
+            self.cancel_paste_overlay();
+            return;
+        }
         self.finish_pending_paint_stroke();
         self.finish_magic_wand_selection();
         self.commit_pending_tool_history();
@@ -84,6 +88,9 @@ impl PaintFEApp {
             {
                 return;
             }
+        }
+        if self.is_move_pixels_active && self.paste_overlay.is_some() {
+            return;
         }
         self.commit_pending_tool_history();
         self.cancel_straighten();
@@ -535,9 +542,7 @@ impl PaintFEApp {
         let Some(mut overlay) = crate::ops::clipboard::extract_to_overlay(&mut project.canvas_state, selection_rotation) else {
             return false;
         };
-        if !selection_rotation {
-            project.mark_dirty();
-        }
+        overlay.remember_initial_transform();
         overlay.interpolation = self.tools_panel.move_interpolation;
         overlay.anti_aliasing = self.tools_panel.move_anti_aliasing;
         self.paste_overlay = Some(overlay);
@@ -546,10 +551,7 @@ impl PaintFEApp {
         true
     }
 
-    /// Commit the active paste overlay.
-    /// `leave_selected` keeps the pasted region selected afterwards so it can
-    /// be cropped/refined immediately (explicit commits like Enter). Auto
-    /// commits (tab switch/close) and Move Pixels never leave a selection.
+    /// Explicit commits preserve a move's selection. Implicit commits clear it.
     fn commit_paste_overlay(&mut self, leave_selected: bool) {
         if self.paste_overlay.as_ref().zip(self.active_project()).is_some_and(|(overlay, project)| {
             overlay.selection_rotation_would_clip(project.canvas_state.width, project.canvas_state.height)
@@ -559,62 +561,59 @@ impl PaintFEApp {
             }
             return;
         }
-        if let Some(overlay) = self.paste_overlay.take() {
-            self.paste_transform_undo.clear();
-            self.paste_transform_redo.clear();
-            let desc = if overlay.selection_rotation {
-                HistoryAction::RotateCw.label("Rotate Selection")
-            } else if self.is_move_pixels_active {
-                HistoryAction::MovePixels.label("Move Pixels")
-            } else {
-                HistoryAction::Paste.label("Paste")
-            };
-            let keep_selection = leave_selected && (overlay.selection_rotation
-                || (!self.is_move_pixels_active && self.settings.select_after_paste));
-            let move_before = if self.is_move_pixels_active {
-                self.move_pixels_before.take()
-            } else {
-                None
-            };
-            let mut reassert: Option<image::GrayImage> = None;
-            if let Some(project) = self.active_project_mut() {
-                let (cw, ch) = (project.canvas_state.width, project.canvas_state.height);
-                let select_mask =
-                    keep_selection.then(|| overlay.solid_bounds_selection_mask(cw, ch));
-                let select_bounds = if keep_selection {
-                    overlay.transformed_bounds(cw, ch)
-                } else {
-                    None
-                };
-                let before = move_before.unwrap_or_else(|| {
-                    crate::components::history::CanvasSnapshot::capture(&project.canvas_state)
-                });
-                project.canvas_state.clear_preview_state();
-                overlay.commit(&mut project.canvas_state);
-                if let Some(mut mask) = select_mask {
-                    if let Some((x0, y0, x1, y1)) = select_bounds {
-                        for y in y0..y1 {
-                            for x in x0..x1 {
-                                mask.put_pixel(x, y, image::Luma([255u8]));
-                            }
-                        }
-                    }
-                    project.canvas_state.selection_mask = Some(mask);
-                    project.canvas_state.invalidate_selection_overlay();
-                    reassert = project.canvas_state.selection_mask.clone();
-                }
-                let after =
-                    crate::components::history::CanvasSnapshot::capture(&project.canvas_state);
-                project.history.push(Box::new(
-                    crate::components::history::SnapshotCommand::from_snapshots(
-                        desc, before, after,
-                    ),
-                ));
-                project.mark_dirty();
-            }
-            self.pending_selection_reassert = reassert;
-            self.is_move_pixels_active = false;
+        let Some(overlay) = self.paste_overlay.take() else { return };
+        self.paste_transform_undo.clear();
+        self.paste_transform_redo.clear();
+        let move_before = self.move_pixels_before.take();
+        self.is_move_pixels_active = false;
+        let keep_selection = leave_selected && (overlay.selection_rotation
+            || move_before.is_some() || self.settings.select_after_paste);
+        self.pending_selection_reassert = self.active_project_mut().and_then(|project| {
+            Self::apply_paste_transform(project, overlay, move_before, keep_selection, false)
+        });
+    }
+
+    fn apply_paste_transform(
+        project: &mut Project,
+        overlay: crate::ops::clipboard::PasteOverlay,
+        move_before: Option<CanvasSnapshot>,
+        keep_selection: bool,
+        crop: bool,
+    ) -> Option<image::GrayImage> {
+        let state = &mut project.canvas_state;
+        let label = if overlay.selection_rotation {
+            HistoryAction::RotateCw.label("Rotate Selection")
+        } else if move_before.is_some() {
+            HistoryAction::MovePixels.label("Move Pixels")
+        } else {
+            HistoryAction::Paste.label("Paste")
+        };
+        let (width, height) = (state.width, state.height);
+        let selection = if crop || (keep_selection && (move_before.is_none() || overlay.selection_rotation)) {
+            Some(overlay.solid_bounds_selection_mask(width, height))
+        } else if keep_selection && move_before.as_ref().is_some_and(|before| {
+            before.selection_mask.is_some() || before.selection_all
+        }) {
+            Some(overlay.transformed_selection_mask(width, height))
+        } else {
+            None
+        };
+        if !crop && overlay.is_at_initial_transform() && let Some(before) = &move_before {
+            // A move that returns to its starting position must preserve the
+            // original edge alpha exactly, including a feathered selection.
+            before.restore_into(state);
+            return state.selection_mask.clone();
         }
+        let before = move_before.unwrap_or_else(|| CanvasSnapshot::capture(state));
+        state.clear_preview_state();
+        overlay.commit(state);
+        state.clear_selection();
+        state.selection_mask = selection.filter(|mask| mask.as_raw().iter().any(|&coverage| coverage != 0));
+        state.invalidate_selection_overlay();
+        let after = CanvasSnapshot::capture(state);
+        project.history.push(Box::new(SnapshotCommand::from_snapshots(label, before, after)));
+        project.mark_dirty();
+        keep_selection.then(|| project.canvas_state.selection_mask.clone()).flatten()
     }
 
     /// Cancel the active paste overlay.

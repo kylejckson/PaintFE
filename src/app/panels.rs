@@ -468,6 +468,12 @@ impl PaintFEApp {
                 close_clicked = true;
             }
 
+            if let Some(current) = self.projects.get(self.active_project_index)
+                && let Some(previous) = self.layers_panel.previous_document(current.id)
+                && let Some(project) = self.projects.iter_mut().find(|project| project.id == previous)
+            {
+                self.layers_panel.finish_visibility_gesture(&mut project.canvas_state);
+            }
             if let Some(project) = self.projects.get_mut(self.active_project_index) {
                 self.layers_panel.set_thumbnail_project(project.id);
                 let rotating_selection = self.paste_overlay.as_ref()
@@ -546,7 +552,7 @@ impl PaintFEApp {
             }
             // Handle pending app-level actions from layers context menu
             if let Some(action) = self.layers_panel.pending_app_action.take() {
-                self.handle_layer_app_action(action);
+                self.handle_layer_app_action(ctx, action);
             }
         });
 
@@ -1259,10 +1265,13 @@ impl PaintFEApp {
 }
 
 impl PaintFEApp {
-    fn handle_layer_app_action(&mut self, action: crate::components::layers::LayerAppAction) {
+    fn handle_layer_app_action(&mut self, ctx: &egui::Context, action: crate::components::layers::LayerAppAction) {
         match action {
             // Not available on web — drag & drop an image onto the
             // canvas to import it as a new layer instead.
+            crate::components::layers::LayerAppAction::MergeSelected(ids) => {
+                self.start_selected_merge(ctx, ids);
+            }
             crate::components::layers::LayerAppAction::ImportFromFile => {
                 #[cfg(not(target_arch = "wasm32"))]
                 if let Some(path) = crate::services::file_dialogs::dialog(

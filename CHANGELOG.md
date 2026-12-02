@@ -6,6 +6,22 @@ The format is loosely based on [Keep a Changelog](https://keepachangelog.com/en/
 
 ---
 
+## [1.5.7] - 2026-12-02
+
+- Select multiple layers to organise them or apply supported adjustments together.
+- Reset a move without losing the selection, and keep the selection with the pixels when you commit.
+- Find and copy the installed version from Help → About PaintFE.
+
+### Added
+
+- Duplicate, reorder, show or hide, delete, and merge eligible selected layers. Selected raster layers can also share Invert Colours, Brightness/Contrast, Hue/Saturation, and Gaussian Blur, with canvas selections respected on each layer.
+
+### Fixed
+
+- Undo and Redo restore the selection along with moved pixels. Panning or zooming during a paste reuses the preview instead of rebuilding it for every view change.
+
+Related to issues 256 and 263.
+
 ## [1.5.6] - 2026-11-30
 
 - Keep the editor responsive while Magic Wand calculates a selection on desktop.

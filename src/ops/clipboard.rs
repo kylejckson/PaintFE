@@ -89,7 +89,12 @@ pub(crate) fn test_with_internal_image(image: RgbaImage, check: impl FnOnce()) {
             *APP_CLIPBOARD.lock().unwrap_or_else(|e| e.into_inner()) = self.0.take();
         }
     }
-    let _restore = Restore(APP_CLIPBOARD.lock().unwrap_or_else(|e| e.into_inner()).take());
+    let _restore = Restore(
+        APP_CLIPBOARD
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take(),
+    );
     set_clipboard_image(image, None, false, None);
     check();
 }
@@ -815,11 +820,9 @@ pub fn extract_to_overlay(
                 let coverage = mask_raw[mask_row + x as usize];
                 if coverage > 0 {
                     let mut pixel = *layer.pixels.get_pixel(x, y);
-                    if selection_rotation {
-                        pixel[3] = ((u16::from(pixel[3]) * u16::from(coverage) + 127) / 255) as u8;
-                    }
+                    pixel[3] = ((u16::from(pixel[3]) * u16::from(coverage) + 127) / 255) as u8;
                     clip.put_pixel(x - min_x, y - min_y, pixel);
-                    overwrite_mask.put_pixel(x - min_x, y - min_y, Luma([255]));
+                    overwrite_mask.put_pixel(x - min_x, y - min_y, Luma([coverage]));
                 }
             }
         }
@@ -900,6 +903,7 @@ pub struct PasteOverlay {
     /// Crop handles are only offered for paste overlays, not Move Pixels.
     pub allow_crop: bool,
     pub(crate) selection_rotation: bool,
+    initial_transform: Option<PasteOverlayTransform>,
 
     // --- Interaction state ---
     /// Which handle is being dragged, if any.
@@ -1005,6 +1009,7 @@ impl PasteOverlay {
             crop_rect,
             allow_crop: true,
             selection_rotation: false,
+            initial_transform: None,
             active_handle: None,
             drag_start_mouse: None,
             drag_start_center: Pos2::ZERO,
@@ -1033,6 +1038,26 @@ impl PasteOverlay {
         }
     }
 
+    pub(crate) fn remember_initial_transform(&mut self) {
+        self.snap_center_to_pixel();
+        self.initial_transform = Some(self.transform());
+    }
+
+    pub(crate) fn is_at_initial_transform(&self) -> bool {
+        self.initial_transform == Some(self.transform())
+    }
+
+    pub(crate) fn reset_transform(&mut self) {
+        let Some(initial) = self.initial_transform else {
+            return;
+        };
+        let before = self.transform();
+        if initial != before {
+            self.set_transform(initial);
+            self.pending_transform_checkpoint = Some((before, initial));
+        }
+    }
+
     pub fn set_rotation(&mut self, radians: f32) {
         self.rotation = normalize_rotation(radians);
         self.invalidate_cache();
@@ -1040,7 +1065,9 @@ impl PasteOverlay {
 
     fn rotation_uses_aa(&self) -> bool {
         let turns = self.rotation / std::f32::consts::FRAC_PI_2;
-        self.anti_aliasing && (!self.selection_rotation || (turns - turns.round()).abs() > 0.00001)
+        self.anti_aliasing
+            && self.rotation != 0.0
+            && (!self.selection_rotation || (turns - turns.round()).abs() > 0.00001)
     }
 
     fn rotation_sin_cos(&self) -> (f32, f32) {
@@ -1168,17 +1195,42 @@ impl PasteOverlay {
     }
 
     pub fn transformed_selection_mask(&self, cw: u32, ch: u32) -> image::GrayImage {
-        let mut mask = image::GrayImage::from_pixel(cw, ch, image::Luma([0u8]));
-        if cw == 0 || ch == 0 {
-            return mask;
-        }
+        let Some(content) = self.content_mask() else {
+            return self.solid_bounds_selection_mask(cw, ch);
+        };
+        let (origin_x, origin_y, width, height) = self.raster_geometry();
+        let scaled = imageops::resize(&*content, width, height, self.interpolation.to_filter());
+        let mut mask = GrayImage::new(cw, ch);
         let Some((x0, y0, x1, y1)) = self.transformed_bounds(cw, ch) else {
             return mask;
         };
-
+        let anchor = self.anchor_canvas();
+        let (sin, cos) = self.rotation_sin_cos();
+        let aa = self.rotation_uses_aa();
         for y in y0..y1 {
             for x in x0..x1 {
-                mask.put_pixel(x, y, image::Luma([255u8]));
+                let dx = x as f32 + 0.5 - anchor.x;
+                let dy = y as f32 + 0.5 - anchor.y;
+                let u = dx * cos + dy * sin + anchor.x - origin_x;
+                let v = -dx * sin + dy * cos + anchor.y - origin_y;
+                let sample = |x: i32, y: i32| -> f32 {
+                    if x < 0 || y < 0 || x >= width as i32 || y >= height as i32 {
+                        0.0
+                    } else {
+                        f32::from(scaled.get_pixel(x as u32, y as u32)[0])
+                    }
+                };
+                let coverage = if aa {
+                    let (u, v) = (u - 0.5, v - 0.5);
+                    let (x, y) = (u.floor() as i32, v.floor() as i32);
+                    let (tx, ty) = (u - u.floor(), v - v.floor());
+                    let upper = sample(x, y) * (1.0 - tx) + sample(x + 1, y) * tx;
+                    let lower = sample(x, y + 1) * (1.0 - tx) + sample(x + 1, y + 1) * tx;
+                    upper * (1.0 - ty) + lower * ty
+                } else {
+                    sample(u.floor() as i32, v.floor() as i32)
+                };
+                mask.put_pixel(x, y, Luma([coverage.round() as u8]));
             }
         }
         mask
@@ -1255,18 +1307,23 @@ impl PasteOverlay {
         overlay
     }
 
-    pub fn rasterize_for_clipboard(&self) -> Option<(RgbaImage, Pos2)> {
+    fn resampled_content(&self, width: u32, height: u32) -> std::borrow::Cow<'_, RgbaImage> {
         let content = self.content_image();
-        let src_w = content.width() as f32;
-        let src_h = content.height() as f32;
-        let scaled_w = (src_w * self.scale_x).round().max(1.0) as u32;
-        let scaled_h = (src_h * self.scale_y).round().max(1.0) as u32;
-        let scaled = imageops::resize(
-            &*content,
-            scaled_w,
-            scaled_h,
-            self.interpolation.to_filter(),
-        );
+        if content.dimensions() == (width, height) {
+            content
+        } else {
+            std::borrow::Cow::Owned(imageops::resize(
+                &*content,
+                width,
+                height,
+                self.interpolation.to_filter(),
+            ))
+        }
+    }
+
+    pub fn rasterize_for_clipboard(&self) -> Option<(RgbaImage, Pos2)> {
+        let (origin_x, origin_y, scaled_w, scaled_h) = self.raster_geometry();
+        let scaled = self.resampled_content(scaled_w, scaled_h);
 
         let corners = self.corners_canvas();
         let mut min_x = f32::MAX;
@@ -1294,8 +1351,6 @@ impl PasteOverlay {
 
         let anchor = self.anchor_canvas();
         let (sin, cos) = self.rotation_sin_cos();
-        let origin_x = self.center.x - scaled_w as f32 / 2.0;
-        let origin_y = self.center.y - scaled_h as f32 / 2.0;
         let use_aa = self.rotation_uses_aa();
 
         for out_y in 0..out_h {
@@ -1353,8 +1408,40 @@ impl PasteOverlay {
 
     pub fn render_replacement_preview(&self, base_layer: &RgbaImage) -> RgbaImage {
         let mut out = base_layer.clone();
-        self.apply_transformed_pixels_to_image(&mut out, self.overwrite_transparent_pixels);
+        self.apply_transformed_pixels_to_image(&mut out, (0, 0), self.overwrite_transparent_pixels);
         out
+    }
+
+    pub(crate) fn replacement_preview_bounds(&self, width: u32, height: u32) -> Option<[u32; 4]> {
+        let (x0, y0, x1, y1) = self.transformed_bounds(width, height)?;
+        let pad = u32::from(self.rotation_uses_aa());
+        Some([
+            x0.saturating_sub(pad),
+            y0.saturating_sub(pad),
+            x1.saturating_add(pad).min(width),
+            y1.saturating_add(pad).min(height),
+        ])
+    }
+
+    pub(crate) fn render_replacement_region(
+        &self,
+        base: &TiledImage,
+        [x0, y0, x1, y1]: [u32; 4],
+    ) -> RgbaImage {
+        let width = x1 - x0;
+        let height = y1 - y0;
+        let mut pixels = RgbaImage::from_raw(
+            width,
+            height,
+            base.extract_region_rgba(x0, y0, width, height),
+        )
+        .expect("preview bounds match extracted pixels");
+        self.apply_transformed_pixels_to_image(
+            &mut pixels,
+            (x0, y0),
+            self.overwrite_transparent_pixels,
+        );
+        pixels
     }
 
     fn overwrite_mask_allows(
@@ -1374,54 +1461,32 @@ impl PasteOverlay {
         mask.get_pixel(ix, iy)[0] > 0
     }
 
-    fn apply_transformed_pixels_to_image(&self, out: &mut RgbaImage, overwrite_transparent: bool) {
-        let content = self.content_image();
-        let src_w = content.width() as f32;
-        let src_h = content.height() as f32;
-        let scaled_w = (src_w * self.scale_x).round().max(1.0) as u32;
-        let scaled_h = (src_h * self.scale_y).round().max(1.0) as u32;
-        let scaled = imageops::resize(
-            &*content,
-            scaled_w,
-            scaled_h,
-            self.interpolation.to_filter(),
-        );
+    fn apply_transformed_pixels_to_image(
+        &self,
+        out: &mut RgbaImage,
+        offset: (u32, u32),
+        overwrite_transparent: bool,
+    ) {
+        let (origin_x, origin_y, scaled_w, scaled_h) = self.raster_geometry();
+        let scaled = self.resampled_content(scaled_w, scaled_h);
         let scaled_mask = self.content_mask().map(|mask| {
             imageops::resize(&*mask, scaled_w, scaled_h, imageops::FilterType::Nearest)
         });
 
-        let cw = out.width();
-        let ch = out.height();
-        if cw == 0 || ch == 0 {
+        let (x0, y0) = offset;
+        let Some([left, top, right, bottom]) =
+            self.replacement_preview_bounds(x0 + out.width(), y0 + out.height())
+        else {
             return;
-        }
-
-        let corners = self.corners_canvas();
-        let mut bb_min_x = cw as f32;
-        let mut bb_min_y = ch as f32;
-        let mut bb_max_x = 0.0f32;
-        let mut bb_max_y = 0.0f32;
-        for c in &corners {
-            bb_min_x = bb_min_x.min(c.x);
-            bb_min_y = bb_min_y.min(c.y);
-            bb_max_x = bb_max_x.max(c.x);
-            bb_max_y = bb_max_y.max(c.y);
-        }
-        let row_start = (bb_min_y.floor().max(0.0)) as u32;
-        let row_end = (bb_max_y.ceil().min(ch as f32 - 1.0)) as u32;
-        let col_start = (bb_min_x.floor().max(0.0)) as u32;
-        let col_end = (bb_max_x.ceil().min(cw as f32 - 1.0)) as u32;
-
+        };
         let anchor = self.anchor_canvas();
         let (sin, cos) = self.rotation_sin_cos();
-        let origin_x = self.center.x - scaled_w as f32 / 2.0;
-        let origin_y = self.center.y - scaled_h as f32 / 2.0;
         let use_aa = self.rotation_uses_aa();
 
-        for dy in row_start..=row_end {
+        for dy in top.max(y0)..bottom {
             let py = dy as f32 + 0.5;
             let ry = py - anchor.y;
-            for dx in col_start..=col_end {
+            for dx in left.max(x0)..right {
                 let px = dx as f32 + 0.5;
                 let rx = px - anchor.x;
                 let ur_x = rx * cos + ry * sin + anchor.x;
@@ -1458,10 +1523,10 @@ impl PasteOverlay {
                 if overwrite_transparent
                     && self.overwrite_mask_allows(local_x, local_y, scaled_mask.as_ref())
                 {
-                    out.put_pixel(dx, dy, src_px);
+                    out.put_pixel(dx - x0, dy - y0, src_px);
                 } else if src_px[3] > 0 {
-                    let dst = *out.get_pixel(dx, dy);
-                    out.put_pixel(dx, dy, alpha_blend(dst, src_px));
+                    let dst = *out.get_pixel(dx - x0, dy - y0);
+                    out.put_pixel(dx - x0, dy - y0, alpha_blend(dst, src_px));
                 }
             }
         }
@@ -1474,6 +1539,20 @@ impl PasteOverlay {
             cw as f32 * self.scale_x / 2.0,
             ch as f32 * self.scale_y / 2.0,
         )
+    }
+
+    /// Destination origin and dimensions used by both presentation and sampling.
+    pub(crate) fn raster_geometry(&self) -> (f32, f32, u32, u32) {
+        let (width, height) = self.content_size();
+        let width = (width as f32 * self.scale_x).round().max(1.0) as u32;
+        let height = (height as f32 * self.scale_y).round().max(1.0) as u32;
+        let x = self.center.x - width as f32 / 2.0;
+        let y = self.center.y - height as f32 / 2.0;
+        if self.rotation == 0.0 {
+            (x.round(), y.round(), width, height)
+        } else {
+            (x, y, width, height)
+        }
     }
 
     /// Snap `center` so the image's top-left corner lands on a whole canvas pixel.
@@ -1513,8 +1592,9 @@ impl PasteOverlay {
 
     /// Get the 4 corner positions of the overlay in canvas coords (rotated).
     pub(crate) fn corners_canvas(&self) -> [Pos2; 4] {
-        let hs = self.scaled_half();
-        let c = self.center;
+        let (x, y, width, height) = self.raster_geometry();
+        let hs = Vec2::new(width as f32 / 2.0, height as f32 / 2.0);
+        let c = Pos2::new(x + hs.x, y + hs.y);
         let tl = Pos2::new(c.x - hs.x, c.y - hs.y);
         let tr = Pos2::new(c.x + hs.x, c.y - hs.y);
         let bl = Pos2::new(c.x - hs.x, c.y + hs.y);
@@ -1529,8 +1609,9 @@ impl PasteOverlay {
 
     /// Get midpoints of edges in canvas coords (rotated).
     fn edge_midpoints_canvas(&self) -> [Pos2; 4] {
-        let hs = self.scaled_half();
-        let c = self.center;
+        let (x, y, width, height) = self.raster_geometry();
+        let hs = Vec2::new(width as f32 / 2.0, height as f32 / 2.0);
+        let c = Pos2::new(x + hs.x, y + hs.y);
         let top = Pos2::new(c.x, c.y - hs.y);
         let bottom = Pos2::new(c.x, c.y + hs.y);
         let left = Pos2::new(c.x - hs.x, c.y);
@@ -1567,7 +1648,11 @@ impl PasteOverlay {
     /// move the textured quad, so resize/rotate never trigger CPU resampling or
     /// a texture upload.
     pub fn ensure_gpu_texture(&mut self, ctx: &egui::Context) {
-        let filter = if self.rotation_uses_aa() {
+        let (_, _, width, height) = self.raster_geometry();
+        let resampling = (width, height) != self.content_size();
+        let filter = if self.rotation_uses_aa()
+            || (resampling && self.interpolation != Interpolation::Nearest)
+        {
             egui::TextureFilter::Linear
         } else {
             egui::TextureFilter::Nearest
@@ -2497,10 +2582,7 @@ impl PasteOverlay {
 
             // Reset transforms
             if ui.button(crate::t!("ui.reset_position")).clicked() {
-                self.rotation = 0.0;
-                self.scale_x = 1.0;
-                self.scale_y = 1.0;
-                self.anchor_offset = Vec2::ZERO;
+                self.reset_transform();
                 ui.close();
             }
             if ui.button(crate::t!("ui.center_anchor")).clicked() {
@@ -2534,16 +2616,8 @@ impl PasteOverlay {
 
         let cw = state.width;
         let ch = state.height;
-        let content = self.content_image();
-        let src_w = content.width() as f32;
-        let src_h = content.height() as f32;
-
-        let filter = self.interpolation.to_filter();
-
-        // Scale the source image and mask first.
-        let scaled_w = (src_w * self.scale_x).round().max(1.0) as u32;
-        let scaled_h = (src_h * self.scale_y).round().max(1.0) as u32;
-        let scaled = imageops::resize(&*content, scaled_w, scaled_h, filter);
+        let (origin_x, origin_y, scaled_w, scaled_h) = self.raster_geometry();
+        let scaled = self.resampled_content(scaled_w, scaled_h);
         let scaled_mask = self.content_mask().map(|mask| {
             imageops::resize(&*mask, scaled_w, scaled_h, imageops::FilterType::Nearest)
         });
@@ -2567,15 +2641,12 @@ impl PasteOverlay {
 
         let anchor = self.anchor_canvas();
         let (sin, cos) = self.rotation_sin_cos();
-        let origin_x = self.center.x - scaled_w as f32 / 2.0;
-        let origin_y = self.center.y - scaled_h as f32 / 2.0;
         let use_aa = self.rotation_uses_aa();
         let overwrite_transparent = self.overwrite_transparent_pixels;
 
-        // Flatten layer for fast reads, compute source pixels in parallel,
-        // then apply patches back to the tiled layer.
+        // Read only the destination pixels touched by the transform.
         let layer = &mut state.layers[idx];
-        let flat = layer.pixels.to_rgba_image();
+        let destination = &layer.pixels;
 
         let rows: Vec<u32> = (row_start..=row_end).collect();
         let patches: Vec<(u32, u32, Rgba<u8>)> = rows
@@ -2624,7 +2695,7 @@ impl PasteOverlay {
                     {
                         row_patches.push((dx, dy, src_px));
                     } else if src_px[3] > 0 {
-                        let dst = *flat.get_pixel(dx, dy);
+                        let dst = *destination.get_pixel(dx, dy);
                         let blended = alpha_blend(dst, src_px);
                         row_patches.push((dx, dy, blended));
                     }
@@ -3130,5 +3201,75 @@ mod overflow_tests {
                 (total - workspace.area() + workspace.intersect(image).area().max(0.)).abs() < 0.1
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod paste_263_tests {
+    use super::*;
+
+    #[test]
+    fn axis_aligned_paste_263_preview_and_commit_share_integer_bounds() {
+        let mut overlay = PasteOverlay::from_image_at(
+            RgbaImage::from_pixel(3, 3, Rgba([200, 100, 0, 255])),
+            20,
+            20,
+            Pos2::new(7.35, 7.1),
+        );
+        overlay.scale_x = 1.52;
+        overlay.scale_y = 1.17;
+        overlay.interpolation = Interpolation::Nearest;
+        let mut state = CanvasState::new(20, 20);
+        state.layers[0].pixels = TiledImage::new(20, 20);
+        let (x0, y0, x1, y1) = overlay.transformed_bounds(20, 20).unwrap();
+        let patch = overlay.render_replacement_region(&state.layers[0].pixels, [x0, y0, x1, y1]);
+        assert_eq!((x1 - x0, y1 - y0), (5, 4));
+        overlay.commit(&mut state);
+        for y in 0..20 {
+            for x in 0..20 {
+                let px = state.layers[0].pixels.get_pixel(x, y);
+                if (x0..x1).contains(&x) && (y0..y1).contains(&y) {
+                    assert_eq!(px, patch.get_pixel(x - x0, y - y0));
+                    assert_eq!(px[3], 255);
+                } else {
+                    assert_eq!(px[3], 0);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn paste_263_regional_overwrite_matches_full_preview_and_reports_work() {
+        let (width, height) = (2048, 1536);
+        let base = TiledImage::new_filled(width, height, Rgba([34, 71, 123, 255]));
+        let source = RgbaImage::from_fn(160, 120, |x, _| Rgba([210, 120, 40, (x % 2 * 255) as u8]));
+        let mut overlay = PasteOverlay::new(source, width, height);
+        overlay.overwrite_transparent_pixels = true;
+        overlay.set_rotation(0.17);
+        let bounds = overlay.replacement_preview_bounds(width, height).unwrap();
+        let [x0, y0, x1, y1] = bounds;
+        let mut baseline = Vec::new();
+        let mut regional = Vec::new();
+        for _ in 0..5 {
+            let start = std::time::Instant::now();
+            let full = overlay.render_replacement_preview(&base.to_rgba_image());
+            baseline.push(start.elapsed());
+            let start = std::time::Instant::now();
+            let patch = overlay.render_replacement_region(&base, bounds);
+            regional.push(start.elapsed());
+            assert_eq!(
+                imageops::crop_imm(&full, x0, y0, x1 - x0, y1 - y0).to_image(),
+                patch
+            );
+        }
+        baseline.sort_unstable();
+        regional.sort_unstable();
+        eprintln!(
+            "overwrite preview CPU median: full {:?}, regional {:?}. Upload bytes: {} vs {}.",
+            baseline[2],
+            regional[2],
+            width * height * 4,
+            (x1 - x0) * (y1 - y0) * 4
+        );
     }
 }
