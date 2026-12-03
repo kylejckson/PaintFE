@@ -1242,7 +1242,9 @@ impl Canvas {
             self.paste_overwrite_base_cache = None;
             self.paste_static_cache_generation = u64::MAX;
             self.gpu_renderer.clear_layers();
-            return;
+            if paste_overlay.is_none() {
+                return;
+            }
         }
 
         // Draw accent-tinted under-glow + depth shadow around the canvas image
@@ -1303,10 +1305,12 @@ impl Canvas {
         // the paste overlay section below draws below-layers + replacement + above-layers
         // directly over the checkerboard, correctly revealing transparency through
         // transparent paste areas without the original active layer contaminating the view.
-        let is_overwrite_paste = paste_overlay
-            .as_ref()
-            .is_some_and(|o| o.overwrite_transparent_pixels);
-        if !is_overwrite_paste && straighten_preview.is_none() {
+        let has_layers = !state.layers.is_empty();
+        let is_overwrite_paste = has_layers
+            && paste_overlay
+                .as_ref()
+                .is_some_and(|o| o.overwrite_transparent_pixels);
+        if has_layers && !is_overwrite_paste && straighten_preview.is_none() {
             if large_document {
                 self.large_display
                     .paint(&painter, image_rect, render_rect, state, texture_options);
@@ -1572,7 +1576,7 @@ impl Canvas {
                     ui.visuals().weak_text_color(),
                 );
             }
-            if overlay.overwrite_transparent_pixels {
+            if is_overwrite_paste {
                 if self.paste_layers_below_cache.is_none()
                     && let Some(below_image) = state.composite_layers_below_active()
                 {

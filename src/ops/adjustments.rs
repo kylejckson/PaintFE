@@ -902,7 +902,7 @@ pub fn import_layer_from_image(state: &mut CanvasState, img: &RgbaImage, name: &
         }
     }
 
-    let new_idx = state.active_layer_index + 1;
+    let new_idx = state.active_layer_index.saturating_add(1).min(state.layers.len());
     state.layers.insert(new_idx, layer);
     state.active_layer_index = new_idx;
     state.mark_dirty(None);

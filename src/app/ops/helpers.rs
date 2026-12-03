@@ -605,6 +605,16 @@ impl PaintFEApp {
             return state.selection_mask.clone();
         }
         let before = move_before.unwrap_or_else(|| CanvasSnapshot::capture(state));
+        if state.layers.is_empty() {
+            state.layers.push(crate::canvas::Layer::new(
+                "Pasted Layer".to_string(),
+                width,
+                height,
+                image::Rgba([0, 0, 0, 0]),
+            ));
+            state.active_layer_index = 0;
+            state.gpu_layers_invalid = true;
+        }
         state.clear_preview_state();
         overlay.commit(state);
         state.clear_selection();

@@ -6,6 +6,14 @@ The format is loosely based on [Keep a Changelog](https://keepachangelog.com/en/
 
 ---
 
+## [1.5.8] - 2026-12-03
+
+- Prevent a crash when pasting after deleting the last layer.
+- Keep the paste preview available and create a layer on commit.
+- Allow Paste as New Layer to work on an empty document.
+
+Related to issue 265.
+
 ## [1.5.7] - 2026-12-02
 
 - Select multiple layers to organise them or apply supported adjustments together.

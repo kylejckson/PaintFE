@@ -56,9 +56,6 @@ impl PaintFEApp {
         let can_undo = self.can_undo_action();
         let can_redo = self.can_redo_action();
         let any_dirty = self.projects.iter().any(Project::needs_save);
-        let align_enabled = self.active_project().is_some_and(|p| {
-            !p.canvas_state.layers[p.canvas_state.active_layer_index].is_text_layer()
-        }) && no_dialog;
         let has_clip = if matches!(
             action,
             BindableAction::Paste
@@ -208,7 +205,14 @@ impl PaintFEApp {
             BindableAction::Menu(crate::config::commands::MenuCommand::HelpAiSetup) => true,
             BindableAction::Menu(crate::config::commands::MenuCommand::HelpDocumentation) => true,
             BindableAction::Menu(crate::config::commands::MenuCommand::CanvasAlign) => {
-                align_enabled
+                no_dialog
+                    && self.active_project().is_some_and(|project| {
+                        let state = &project.canvas_state;
+                        state
+                            .layers
+                            .get(state.active_layer_index)
+                            .is_some_and(|layer| !layer.is_text_layer())
+                    })
             }
             BindableAction::FilterRemoveBackground => no_dialog && !self.background_removal_pending,
             BindableAction::Menu(crate::config::commands::MenuCommand::ToolEllipseSelect) => {

@@ -902,10 +902,11 @@ impl PaintFEApp {
 
             overlay.remember_initial_transform();
             project.canvas_state.clear_selection();
+            let has_layers = !project.canvas_state.layers.is_empty();
             self.paste_overlay = Some(overlay);
             self.paste_transform_undo.clear();
             self.paste_transform_redo.clear();
-            self.canvas.open_paste_menu = true;
+            self.canvas.open_paste_menu = has_layers;
         }
     }
 

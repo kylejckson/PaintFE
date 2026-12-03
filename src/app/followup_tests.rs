@@ -736,6 +736,82 @@ fn rectangle_drag_keeps_the_press_origin_when_motion_and_release_share_a_frame()
 }
 
 #[test]
+fn paste_265_empty_canvas_previews_cancels_and_undoes_created_layer() {
+    use crate::config::commands::MenuCommand;
+    use image::{Rgba, RgbaImage};
+
+    let mut app = app();
+    let ctx = context();
+    app.projects[0].canvas_state.layers.clear();
+    assert!(app.menu_command_enabled(&ctx, BindableAction::SelectAll));
+    assert!(!app.menu_command_enabled(&ctx, BindableAction::Menu(MenuCommand::CanvasAlign)));
+
+    let colour = Rgba([150, 60, 20, 255]);
+    let mut image = RgbaImage::new(3, 3);
+    image.put_pixel(1, 1, colour);
+    for cancel in [true, false] {
+        app.queue_paste_image(image.clone(), None, None, false, true, None);
+        let frame = editor_frame(&mut app, &ctx, vec![]);
+        assert!(app.projects[0].canvas_state.layers.is_empty());
+        assert!(frame.textures_delta.set.iter().any(|(id, _)| {
+            ctx.tex_manager()
+                .read()
+                .meta(*id)
+                .is_some_and(|meta| meta.name == "paste_overlay_gpu")
+        }));
+        if cancel {
+            let _ = editor_frame(
+                &mut app,
+                &ctx,
+                vec![egui::Event::Key {
+                    key: egui::Key::Escape,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+            assert!(app.paste_overlay.is_none());
+            assert!(app.projects[0].canvas_state.layers.is_empty());
+            assert_eq!(app.projects[0].history.undo_count(), 0);
+        } else {
+            app.commit_paste_overlay(true);
+        }
+    }
+    let state = &app.projects[0].canvas_state;
+    assert_eq!(state.layers.len(), 1);
+    assert_eq!(state.active_layer_index, 0);
+    let pixels = state.layers[0].pixels.to_rgba_image();
+    assert_eq!(pixels.pixels().filter(|p| p[3] != 0).count(), 1);
+    assert!(pixels.pixels().any(|p| *p == colour));
+    assert_eq!(app.projects[0].history.undo_count(), 1);
+    app.perform_undo();
+    assert!(app.projects[0].canvas_state.layers.is_empty());
+    app.perform_redo();
+    assert_eq!(
+        app.projects[0].canvas_state.layers[0]
+            .pixels
+            .to_rgba_image(),
+        pixels
+    );
+}
+
+#[test]
+fn paste_265_as_new_layer_can_insert_into_empty_stack() {
+    let mut state = CanvasState::new(8, 8);
+    state.layers.clear();
+    let colour = image::Rgba([140, 20, 70, 255]);
+    let image = image::RgbaImage::from_pixel(2, 2, colour);
+    crate::ops::adjustments::import_layer_from_image(&mut state, &image, "Pasted Layer");
+    assert_eq!(state.active_layer_index, 0);
+    assert_eq!(state.layers.len(), 1);
+    assert_eq!(
+        state.layers[0].pixels.to_rgba_image().get_pixel(3, 3),
+        &colour
+    );
+}
+
+#[test]
 fn move_pixels_263_reset_pending_undo_and_commit_keep_feathered_selection() {
     use image::{GrayImage, Luma};
     let mut app = app();
