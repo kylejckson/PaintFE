@@ -1,3 +1,73 @@
+fn layer_drag_scroll_delta(viewport: Rect, pointer: Pos2, dt: f32) -> f32 {
+    if !viewport.expand(32.0).contains(pointer) {
+        return 0.0;
+    }
+    let band = (viewport.height() / 3.0).clamp(1.0, 36.0);
+    let y = pointer.y.clamp(viewport.top(), viewport.bottom());
+    let top = ((viewport.top() + band - y) / band).clamp(0.0, 1.0);
+    let bottom = ((y - viewport.bottom() + band) / band).clamp(0.0, 1.0);
+    (bottom * bottom - top * top) * 700.0 * dt.min(0.05)
+}
+
+#[cfg(test)]
+#[test]
+fn issue_266_drag_scroll_accelerates_towards_both_edges() {
+    let viewport = Rect::from_min_size(Pos2::ZERO, Vec2::new(120.0, 180.0));
+    let step = |x, y| layer_drag_scroll_delta(viewport, Pos2::new(x, y), 1.0 / 60.0);
+    assert!(step(60.0, 0.0) < step(60.0, 18.0));
+    assert!(step(60.0, 180.0) > step(60.0, 162.0));
+    assert_eq!(step(60.0, 90.0), 0.0);
+    assert_eq!(step(190.0, 180.0), 0.0);
+}
+
+#[cfg(test)]
+#[test]
+fn issue_266_pointer_held_at_edge_scrolls_and_reorders_the_real_list() {
+    crate::i18n::init();
+    let ctx = egui::Context::default();
+    let mut panel = LayersPanel::default();
+    let mut canvas = CanvasState::new(16, 16);
+    for n in 2..=20 {
+        canvas.layers.push(crate::canvas::Layer::new(
+            format!("Layer {n}"), 16, 16, Rgba([0, 0, 0, 0]),
+        ));
+    }
+    let id = canvas.layers.last().unwrap().runtime_id;
+    let mut history = HistoryManager::default();
+    let mut assets = Assets::new();
+    let settings = AppSettings::default();
+    let mut time = 0.0;
+    let mut frame = |events| {
+        time += 1.0 / 60.0;
+        let _ = ctx.run_ui(egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(300.0, 230.0))),
+            time: Some(time),
+            events,
+            ..Default::default()
+        }, |ui| panel.show_layer_list(ui, &mut canvas, &mut assets, &settings, &mut history));
+        (panel.drag_state.last_scroll_y.unwrap_or_default(), panel.drag_state.dragging_display_idx)
+    };
+    let start = Pos2::new(150.0, 25.0);
+    let edge = Pos2::new(150.0, 164.0);
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE,
+    };
+    frame(vec![egui::Event::PointerMoved(start)]);
+    frame(vec![button(start, true)]);
+    frame(vec![egui::Event::PointerMoved(start + Vec2::new(0.0, 12.0))]);
+    frame(vec![egui::Event::PointerMoved(edge)]);
+    let (mut offset, mut dragging) = (0.0, None);
+    for _ in 0..24 {
+        (offset, dragging) = frame(vec![]);
+    }
+    assert_eq!(dragging, Some(0));
+    assert!(offset > 51.0, "expected to scroll at least one row, got {offset}");
+    frame(vec![button(edge, false)]);
+    let index = canvas.layers.iter().position(|layer| layer.runtime_id == id).unwrap();
+    assert!(index < 17, "top layer should move past the initially visible rows");
+    assert_eq!(history.undo_count(), 1);
+}
+
 impl LayersPanel {
     /// Drop thumbnails before drawing another document, even when layer counts
     /// and dirty generations match. Do not throttle the first draw after a switch.
@@ -240,11 +310,11 @@ impl LayersPanel {
             0.0
         };
         let scroll_h = (ui.available_height() - 60.0 - selection_label_height).max(80.0);
-        egui::ScrollArea::vertical()
+        let scroll = egui::ScrollArea::vertical()
             .id_salt("layer_scroll")
             .max_height(scroll_h)
             .auto_shrink([false, false])
-            .show(ui, |ui: &mut egui::Ui| {
+            .show_viewport(ui, |ui, viewport| {
                 // Reserve total space for visible rows only
                 let total_h: f32 = display_rows
                     .iter()
@@ -260,7 +330,9 @@ impl LayersPanel {
                 // --- Drag logic (frame-level) ---
                 let pointer_pos = ui.input(|i| i.pointer.latest_pos());
                 let pointer_down = ui.input(|i| i.pointer.primary_down());
-                let drag_delta_y = ui.input(|i| i.pointer.delta().y);
+                let previous_scroll = self.drag_state.last_scroll_y.replace(viewport.top());
+                let scroll_delta = previous_scroll.map_or(0.0, |y| viewport.top() - y);
+                let drag_delta_y = ui.input(|i| i.pointer.delta().y) + scroll_delta;
                 let hovered_row = pointer_pos.and_then(|p| {
                     let mut y = total_rect.top();
                     for row in display_rows.iter().copied() {
@@ -323,6 +395,7 @@ impl LayersPanel {
                         ui.ctx().request_repaint();
                     } else {
                         // Mouse released — commit the reorder
+                        self.drag_state.drag_offset_y += scroll_delta;
                         let origin_center_y = self.drag_state.origin_display_idx as f32
                             * row_stride
                             + row_stride * 0.5;
@@ -949,6 +1022,12 @@ impl LayersPanel {
                             ContextAction::ImportFromFile => {
                                 self.pending_app_action = Some(LayerAppAction::ImportFromFile);
                             }
+                            ContextAction::ExportPng => {
+                                self.pending_app_action = Some(LayerAppAction::ExportPng(
+                                    canvas_state.layer_action_targets(layer_idx).into_iter()
+                                        .map(|index| canvas_state.layers[index].runtime_id).collect(),
+                                ));
+                            }
                             ContextAction::FlipHorizontal => {
                                 self.pending_app_action = Some(LayerAppAction::FlipHorizontal);
                             }
@@ -1109,6 +1188,22 @@ impl LayersPanel {
                     self.move_layer(from, to, canvas_state, history);
                 }
             });
+        if (self.drag_state.dragging_display_idx.is_some() || self.drag_state.dragging_folder_id.is_some())
+            && let Some((pointer, dt)) = ui.input(|input| {
+                input.pointer.latest_pos().filter(|_| input.pointer.primary_down())
+                    .map(|pos| (pos, input.stable_dt))
+            })
+        {
+            let mut state = scroll.state;
+            let max = (scroll.content_size.y - scroll.inner_rect.height()).max(0.0);
+            let next = (state.offset.y + layer_drag_scroll_delta(scroll.inner_rect, pointer, dt))
+                .clamp(0.0, max);
+            if next != state.offset.y {
+                state.offset.y = next;
+                state.store(ui.ctx(), scroll.id);
+                ui.ctx().request_repaint();
+            }
+        }
     }
 
     fn show_folder_row_at(
@@ -1672,35 +1767,8 @@ impl LayersPanel {
 
         // Right-click context menu
         crate::ui::menus::context_menu(&row_response, |ui| {
-            if assets
-                .menu_item(ui, Icon::LayerAdd, &t!("layer.add_layer"))
-                .clicked()
-            {
-                context_action = Some(ContextAction::AddNew);
-                ui.close();
-            }
-            if assets
-                .menu_item(ui, Icon::Rename, &t!("layer.add_text_layer"))
-                .clicked()
-            {
-                context_action = Some(ContextAction::AddNewTextLayer);
-                ui.close();
-            }
-            if assets
-                .menu_item(ui, Icon::MenuColorExposure, "Add Adjustment Layer")
-                .clicked()
-            {
-                context_action = Some(ContextAction::AddAdjustment);
-                ui.close();
-            }
-            if canvas_state.layers[layer_idx].folder_id.is_none()
-                && assets
-                    .menu_item(ui, Icon::MenuFileOpen, "Add Folder")
-                    .clicked()
-            {
-                context_action = Some(ContextAction::AddFolder);
-                ui.close();
-            }
+            let targets = canvas_state.layer_action_targets(layer_idx);
+            let multiple = targets.len() > 1;
             if assets
                 .menu_item(ui, Icon::LayerDuplicate, &t!("layer.duplicate_layer"))
                 .clicked()
@@ -1716,9 +1784,55 @@ impl LayersPanel {
                 context_action = Some(ContextAction::Delete);
                 ui.close();
             }
+            if !cfg!(target_arch = "wasm32") {
+                let can_export = !targets.is_empty() && targets.iter()
+                    .all(|&index| !canvas_state.layers[index].is_adjustment_layer());
+                if assets.menu_item_enabled(ui, Icon::MenuFileSave, &t!("layer.export_png"), can_export)
+                    .on_disabled_hover_text(t!("layer.export_png_adjustment")).clicked()
+                {
+                    context_action = Some(ContextAction::ExportPng);
+                    ui.close();
+                }
+            }
+            crate::ui::menus::submenu(ui, t!("layer.add_layer"), |ui| {
+                if assets
+                    .menu_item(ui, Icon::LayerAdd, &t!("layer.add_layer"))
+                    .clicked()
+                {
+                    context_action = Some(ContextAction::AddNew);
+                    ui.close();
+                }
+                if assets
+                    .menu_item(ui, Icon::Rename, &t!("layer.add_text_layer"))
+                    .clicked()
+                {
+                    context_action = Some(ContextAction::AddNewTextLayer);
+                    ui.close();
+                }
+                if assets
+                    .menu_item(ui, Icon::MenuColorExposure, "Add Adjustment Layer")
+                    .clicked()
+                {
+                    context_action = Some(ContextAction::AddAdjustment);
+                    ui.close();
+                }
+                if canvas_state.layers[layer_idx].folder_id.is_none()
+                    && assets
+                        .menu_item(ui, Icon::MenuFileOpen, "Add Folder")
+                        .clicked()
+                {
+                    context_action = Some(ContextAction::AddFolder);
+                    ui.close();
+                }
+                if assets.menu_item(ui, HistoryAction::ImportLayer.icon(), &t!("layer.import_from_file")).clicked() {
+                    context_action = Some(ContextAction::ImportFromFile);
+                    ui.close();
+                }
+            });
             ui.separator();
             if !canvas_state.layer_folders.is_empty() {
-                ui.menu_button(
+                crate::ui::menus::submenu(
+                    ui,
                     crate::i18n::format_translation(
                         "ui.0_move_to_folder",
                         &[("0", Icon::MenuFileOpen.emoji().to_string())],
@@ -1747,7 +1861,8 @@ impl LayersPanel {
                 );
                 ui.separator();
             }
-            ui.menu_button(
+            crate::ui::menus::submenu(
+                ui,
                 crate::i18n::format_translation(
                     "ui.0_extract_channel",
                     &[("0", Icon::MenuColorLevels.emoji().to_string())],
@@ -1783,8 +1898,6 @@ impl LayersPanel {
                 ui.close();
             }
             ui.separator();
-            let targets = canvas_state.layer_action_targets(layer_idx);
-            let multiple = targets.len() > 1;
             if multiple || layer_idx > 0 {
                 let label = if multiple { t!("layer.merge_selected") } else { t!("layer.merge_down") };
                 let can_merge = !multiple || Self::can_merge_selected(canvas_state, &targets);
@@ -1807,144 +1920,128 @@ impl LayersPanel {
                 }
             }
             ui.separator();
-            let has_mask = canvas_state.layers[layer_idx].has_live_mask();
-            if !has_mask
-                && assets
-                    .menu_item(
-                        ui,
-                        HistoryAction::AddMask.icon(),
-                        "Add Layer Mask (Reveal All)",
-                    )
-                    .clicked()
-            {
-                context_action = Some(ContextAction::AddLayerMaskRevealAll);
-                ui.close();
-            }
-            if !has_mask
-                && assets
-                    .menu_item(
-                        ui,
-                        HistoryAction::MaskFromSelection.icon(),
-                        "Add Layer Mask (From Selection)",
-                    )
-                    .clicked()
-            {
-                context_action = Some(ContextAction::AddLayerMaskFromSelection);
-                ui.close();
-            }
-            if has_mask
-                && assets
-                    .menu_item(
-                        ui,
-                        Icon::LayerProperties,
-                        if canvas_state.edit_layer_mask
-                            && canvas_state.active_layer_index == layer_idx
-                        {
-                            "Edit Layer Pixels"
-                        } else {
-                            "Edit Layer Mask"
-                        },
-                    )
-                    .clicked()
-            {
-                context_action = Some(ContextAction::ToggleLayerMaskEdit);
-                ui.close();
-            }
-            if has_mask
-                && assets
-                    .menu_item(
-                        ui,
-                        HistoryAction::ToggleMask.icon(),
-                        if canvas_state.layers[layer_idx].mask_enabled {
-                            "Disable Layer Mask"
-                        } else {
-                            "Enable Layer Mask"
-                        },
-                    )
-                    .clicked()
-            {
-                context_action = Some(ContextAction::ToggleLayerMask);
-                ui.close();
-            }
-            if has_mask
-                && assets
-                    .menu_item(ui, HistoryAction::InvertMask.icon(), "Invert Layer Mask")
-                    .clicked()
-            {
-                context_action = Some(ContextAction::InvertLayerMask);
-                ui.close();
-            }
-            if has_mask
-                && assets
-                    .menu_item(ui, HistoryAction::ApplyMask.icon(), "Apply Layer Mask")
-                    .clicked()
-            {
-                context_action = Some(ContextAction::ApplyLayerMask);
-                ui.close();
-            }
-            if has_mask
-                && assets
-                    .menu_item(ui, HistoryAction::DeleteMask.icon(), "Delete Layer Mask")
-                    .clicked()
-            {
-                context_action = Some(ContextAction::DeleteLayerMask);
-                ui.close();
-            }
-            if canvas_state.layers.len() > 1
-                && assets
-                    .menu_item(ui, Icon::Flatten, &t!("layer.flatten_all"))
-                    .clicked()
-            {
-                context_action = Some(ContextAction::FlattenImage);
-                ui.close();
-            }
+            crate::ui::menus::submenu(ui, t!("layer.mask_menu"), |ui| {
+                let has_mask = canvas_state.layers[layer_idx].has_live_mask();
+                if !has_mask
+                    && assets
+                        .menu_item(
+                            ui,
+                            HistoryAction::AddMask.icon(),
+                            "Add Layer Mask (Reveal All)",
+                        )
+                        .clicked()
+                {
+                    context_action = Some(ContextAction::AddLayerMaskRevealAll);
+                    ui.close();
+                }
+                if !has_mask
+                    && assets
+                        .menu_item(
+                            ui,
+                            HistoryAction::MaskFromSelection.icon(),
+                            "Add Layer Mask (From Selection)",
+                        )
+                        .clicked()
+                {
+                    context_action = Some(ContextAction::AddLayerMaskFromSelection);
+                    ui.close();
+                }
+                if has_mask
+                    && assets
+                        .menu_item(
+                            ui,
+                            Icon::LayerProperties,
+                            if canvas_state.edit_layer_mask
+                                && canvas_state.active_layer_index == layer_idx
+                            {
+                                "Edit Layer Pixels"
+                            } else {
+                                "Edit Layer Mask"
+                            },
+                        )
+                        .clicked()
+                {
+                    context_action = Some(ContextAction::ToggleLayerMaskEdit);
+                    ui.close();
+                }
+                if has_mask
+                    && assets
+                        .menu_item(
+                            ui,
+                            HistoryAction::ToggleMask.icon(),
+                            if canvas_state.layers[layer_idx].mask_enabled {
+                                "Disable Layer Mask"
+                            } else {
+                                "Enable Layer Mask"
+                            },
+                        )
+                        .clicked()
+                {
+                    context_action = Some(ContextAction::ToggleLayerMask);
+                    ui.close();
+                }
+                if has_mask
+                    && assets
+                        .menu_item(ui, HistoryAction::InvertMask.icon(), "Invert Layer Mask")
+                        .clicked()
+                {
+                    context_action = Some(ContextAction::InvertLayerMask);
+                    ui.close();
+                }
+                if has_mask
+                    && assets
+                        .menu_item(ui, HistoryAction::ApplyMask.icon(), "Apply Layer Mask")
+                        .clicked()
+                {
+                    context_action = Some(ContextAction::ApplyLayerMask);
+                    ui.close();
+                }
+                if has_mask
+                    && assets
+                        .menu_item(ui, HistoryAction::DeleteMask.icon(), "Delete Layer Mask")
+                        .clicked()
+                {
+                    context_action = Some(ContextAction::DeleteLayerMask);
+                    ui.close();
+                }
+            });
             ui.separator();
-            // Move submenu
-            let layer_count = canvas_state.layers.len();
-            let can_up = layer_idx + 1 < layer_count;
-            let can_down = layer_idx > 0;
-            if assets
-                .menu_item_enabled(ui, Icon::MoveTop, &t!("layer.move_to_top"), can_up)
-                .clicked()
-            {
-                context_action = Some(ContextAction::MoveToTop);
-                ui.close();
-            }
-            if assets
-                .menu_item_enabled(ui, Icon::MoveUp, &t!("layer.move_up"), can_up)
-                .clicked()
-            {
-                context_action = Some(ContextAction::MoveUp);
-                ui.close();
-            }
-            if assets
-                .menu_item_enabled(ui, Icon::MoveDown, &t!("layer.move_down"), can_down)
-                .clicked()
-            {
-                context_action = Some(ContextAction::MoveDown);
-                ui.close();
-            }
-            if assets
-                .menu_item_enabled(ui, Icon::MoveBottom, &t!("layer.move_to_bottom"), can_down)
-                .clicked()
-            {
-                context_action = Some(ContextAction::MoveToBottom);
-                ui.close();
-            }
-            ui.separator();
-            if assets
-                .menu_item(
-                    ui,
-                    HistoryAction::ImportLayer.icon(),
-                    &t!("layer.import_from_file"),
-                )
-                .clicked()
-            {
-                context_action = Some(ContextAction::ImportFromFile);
-                ui.close();
-            }
-            ui.separator();
-            ui.menu_button(t!("layer.transform"), |ui| {
+            crate::ui::menus::submenu(ui, t!("layer.reorder"), |ui| {
+                // Move submenu
+                let layer_count = canvas_state.layers.len();
+                let can_up = layer_idx + 1 < layer_count;
+                let can_down = layer_idx > 0;
+                if assets
+                    .menu_item_enabled(ui, Icon::MoveTop, &t!("layer.move_to_top"), can_up)
+                    .clicked()
+                {
+                    context_action = Some(ContextAction::MoveToTop);
+                    ui.close();
+                }
+                if assets
+                    .menu_item_enabled(ui, Icon::MoveUp, &t!("layer.move_up"), can_up)
+                    .clicked()
+                {
+                    context_action = Some(ContextAction::MoveUp);
+                    ui.close();
+                }
+                if assets
+                    .menu_item_enabled(ui, Icon::MoveDown, &t!("layer.move_down"), can_down)
+                    .clicked()
+                {
+                    context_action = Some(ContextAction::MoveDown);
+                    ui.close();
+                }
+                if assets
+                    .menu_item_enabled(ui, Icon::MoveBottom, &t!("layer.move_to_bottom"), can_down)
+                    .clicked()
+                {
+                    context_action = Some(ContextAction::MoveToBottom);
+                    ui.close();
+                }
+                ui.separator();
+            });
+            crate::ui::menus::submenu(ui, t!("layer.transform"), |ui| {
                 if assets
                     .menu_item(
                         ui,
@@ -2006,6 +2103,8 @@ impl LayersPanel {
                     }
                     ui.close();
                 }
+            }
+            crate::ui::menus::submenu(ui, t!("layer.all_layers"), |ui| {
                 if assets
                     .menu_item(ui, Icon::HideAll, &t!("layer.hide_all"))
                     .clicked()
@@ -2020,12 +2119,19 @@ impl LayersPanel {
                     context_action = Some(ContextAction::ShowAll);
                     ui.close();
                 }
-            }
-            ui.separator();
-            if assets.menu_item(ui, Icon::Layers, &t!("layer.select_all_layers")).clicked() {
-                context_action = Some(ContextAction::SelectAllLayers);
-                ui.close();
-            }
+                if canvas_state.layers.len() > 1
+                    && assets
+                        .menu_item(ui, Icon::Flatten, &t!("layer.flatten_all"))
+                        .clicked()
+                {
+                    context_action = Some(ContextAction::FlattenImage);
+                    ui.close();
+                }
+                if assets.menu_item(ui, Icon::Layers, &t!("layer.select_all_layers")).clicked() {
+                    context_action = Some(ContextAction::SelectAllLayers);
+                    ui.close();
+                }
+            });
             if layer_idx != canvas_state.active_layer_index
                 && assets.menu_item(ui, Icon::Layers, &t!("layer.select_layer_range")).clicked()
             {

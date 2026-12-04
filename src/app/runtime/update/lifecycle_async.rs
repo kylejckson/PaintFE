@@ -170,6 +170,8 @@ impl PaintFEApp {
         }
 
         self.poll_layer_batch(ctx);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.poll_layer_export();
 
         // --- Poll async filter results ---
         while let Ok(result) = self.filter_receiver.try_recv() {

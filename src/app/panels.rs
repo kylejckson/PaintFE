@@ -1269,6 +1269,12 @@ impl PaintFEApp {
         match action {
             // Not available on web — drag & drop an image onto the
             // canvas to import it as a new layer instead.
+            crate::components::layers::LayerAppAction::ExportPng(ids) => {
+                #[cfg(not(target_arch = "wasm32"))]
+                self.export_layers_as_png(ctx, &ids);
+                #[cfg(target_arch = "wasm32")]
+                let _ = ids;
+            }
             crate::components::layers::LayerAppAction::MergeSelected(ids) => {
                 self.start_selected_merge(ctx, ids);
             }

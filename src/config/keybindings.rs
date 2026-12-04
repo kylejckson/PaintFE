@@ -104,7 +104,7 @@ impl KeyCombo {
             parts.push("alt".to_string());
         }
         if let Some(ref k) = self.key {
-            parts.push(format!("key:{}", key_name(*k)));
+            parts.push(format!("key:{}", k.name()));
         } else if let Some(ref t) = self.text_char {
             parts.push(format!("text:{}", t));
         }
@@ -128,20 +128,27 @@ impl KeyCombo {
             key: None,
             text_char: None,
         };
-        for part in s.split('+') {
+        let (modifiers, value) = if let Some((head, value)) = s.split_once(':') {
+            let (modifiers, kind) = head.rsplit_once('+').unwrap_or(("", head));
+            (modifiers, Some((kind, value)))
+        } else {
+            (s, None)
+        };
+        for part in modifiers.split('+') {
             let part = part.trim();
             match part {
                 "ctrl" => combo.ctrl = true,
                 "shift" => combo.shift = true,
                 "alt" => combo.alt = true,
-                _ => {
-                    if let Some(key_name) = part.strip_prefix("key:") {
-                        combo.key = parse_key_name(key_name);
-                    } else if let Some(text) = part.strip_prefix("text:") {
-                        combo.text_char = Some(text.to_string());
-                    }
-                }
+                _ => {}
             }
+        }
+        match value {
+            Some(("key", name)) => {
+                combo.key = parse_key_name(name).or_else(|| egui::Key::from_name(name));
+            }
+            Some(("text", text)) if !text.is_empty() => combo.text_char = Some(text.to_string()),
+            _ => {}
         }
         if combo.key.is_some()
             || combo.text_char.is_some()
@@ -637,8 +644,14 @@ impl Default for KeyBindings {
         map.insert(Copy, KeyCombo::ctrl_key(Key::C));
         map.insert(Cut, KeyCombo::ctrl_key(Key::X));
         map.insert(Paste, KeyCombo::ctrl_key(Key::V));
-        map.insert(Menu(crate::config::commands::MenuCommand::EditPasteAsLayer), KeyCombo::ctrl_shift_key(Key::V));
-        map.insert(Menu(crate::config::commands::MenuCommand::DuplicateLayer), KeyCombo::ctrl_shift_key(Key::D));
+        map.insert(
+            Menu(crate::config::commands::MenuCommand::EditPasteAsLayer),
+            KeyCombo::ctrl_shift_key(Key::V),
+        );
+        map.insert(
+            Menu(crate::config::commands::MenuCommand::DuplicateLayer),
+            KeyCombo::ctrl_shift_key(Key::D),
+        );
         map.insert(SelectAll, KeyCombo::ctrl_key(Key::A));
         map.insert(Deselect, KeyCombo::ctrl_key(Key::D));
         map.insert(ClearSelectedPixels, KeyCombo::key(Key::Delete));
@@ -890,6 +903,15 @@ impl KeyBindings {
 
     /// Check if a keybinding was triggered this frame
     pub fn is_pressed(&self, ctx: &egui::Context, action: BindableAction) -> bool {
+        self.is_pressed_with_release_fallback(ctx, action, cfg!(target_os = "linux"))
+    }
+
+    fn is_pressed_with_release_fallback(
+        &self,
+        ctx: &egui::Context,
+        action: BindableAction,
+        linux_clipboard: bool,
+    ) -> bool {
         let Some(combo) = self.bindings.get(&action) else {
             return false;
         };
@@ -922,28 +944,75 @@ impl KeyBindings {
                 found
             })
         } else if let Some(key) = combo.key {
-            let matched = ctx.input_mut(|i| {
+            // egui-winit can turn shifted X/V presses into clipboard events.
+            // The matching release still reaches egui on Linux.
+            let use_release = linux_clipboard
+                && combo.ctrl
+                && combo.shift
+                && !combo.alt
+                && matches!(
+                    (action, key),
+                    (
+                        BindableAction::Menu(
+                            crate::config::commands::MenuCommand::CanvasCropToSelection
+                        ),
+                        egui::Key::X
+                    ) | (
+                        BindableAction::Menu(
+                            crate::config::commands::MenuCommand::EditPasteAsLayer
+                        ),
+                        egui::Key::V
+                    )
+                );
+            let (matched, released) = ctx.input_mut(|i| {
                 let mut found = false;
+                let mut released = false;
                 i.events.retain(|event| {
                     if let egui::Event::Key {
                         key: pressed_key,
-                        pressed: true,
+                        pressed,
                         repeat,
                         modifiers,
+                        physical_key,
                         ..
                     } = event
-                        && *pressed_key == key
+                        && (*pressed_key == key
+                            || (use_release && *physical_key == Some(key))
+                            || (action == BindableAction::ViewZoomIn
+                                && key == egui::Key::Equals
+                                && *pressed_key == egui::Key::Plus))
                         && combo.ctrl == (modifiers.command || modifiers.ctrl)
-                        && combo.shift == modifiers.shift
+                        && (combo.shift == modifiers.shift
+                            || (!combo.shift
+                                && (*pressed_key == egui::Key::Plus
+                                    || (action == BindableAction::ViewZoomIn
+                                        && key == egui::Key::Equals))))
                         && combo.alt == modifiers.alt
                     {
-                        found |= !repeat;
-                        return false;
+                        if *pressed {
+                            found |= !repeat;
+                            return false;
+                        }
+                        if use_release {
+                            released = true;
+                            return false;
+                        }
                     }
                     true
                 });
-                found
+                (found, released)
             });
+            if use_release {
+                let id = egui::Id::new(("shifted_clipboard_press", action));
+                let held = ctx.input(|input| {
+                    input.modifiers.shift && (input.modifiers.ctrl || input.modifiers.command)
+                });
+                return ctx.data_mut(|data| {
+                    let pressed_before = data.get_temp::<bool>(id).unwrap_or(false);
+                    data.insert_temp(id, held && !released && (matched || pressed_before));
+                    matched || (released && !pressed_before)
+                });
+            }
             #[cfg(target_os = "windows")]
             if let Some(vk) = egui_key_to_windows_vk(key) {
                 // Message counters observe releases even while a dialog owns keyboard focus.
@@ -1085,6 +1154,7 @@ pub(crate) fn key_name(k: egui::Key) -> &'static str {
         egui::Key::PageDown => "PageDown",
         egui::Key::Minus => "-",
         egui::Key::Equals => "+",
+        egui::Key::Plus => "+",
         egui::Key::Num0 => "0",
         egui::Key::Num1 => "1",
         egui::Key::Num2 => "2",
@@ -1228,6 +1298,63 @@ fn parse_key_name(s: &str) -> Option<egui::Key> {
 #[cfg(test)]
 mod selection_binding_tests {
     use super::*;
+
+    #[test]
+    fn issue_268_plus_and_legacy_bindings_roundtrip() {
+        for key in [egui::Key::Equals, egui::Key::Plus] {
+            let binding = KeyCombo::ctrl_key(key);
+            assert_eq!(
+                KeyCombo::from_config_string(&binding.to_config_string()),
+                Some(binding)
+            );
+        }
+        assert_eq!(
+            KeyCombo::from_config_string("ctrl+key:+"),
+            Some(KeyCombo::ctrl_key(egui::Key::Equals))
+        );
+        assert_eq!(
+            KeyCombo::from_config_string("text:+"),
+            Some(KeyCombo::text("+"))
+        );
+    }
+
+    #[test]
+    fn issue_268_shifted_clipboard_release_works_without_double_dispatch() {
+        use crate::config::commands::MenuCommand;
+        let bindings = KeyBindings::default();
+        let modifiers = egui::Modifiers::CTRL | egui::Modifiers::SHIFT;
+        for (command, key) in [
+            (MenuCommand::EditPasteAsLayer, egui::Key::V),
+            (MenuCommand::CanvasCropToSelection, egui::Key::X),
+        ] {
+            let ctx = egui::Context::default();
+            let action = BindableAction::Menu(command);
+            let sample = |events| egui::RawInput {
+                modifiers,
+                events,
+                ..Default::default()
+            };
+            let event = |pressed| egui::Event::Key {
+                key,
+                physical_key: Some(key),
+                pressed,
+                repeat: false,
+                modifiers,
+            };
+            let mut matched = false;
+            for (events, expected) in [
+                (vec![event(false)], true),
+                (vec![event(true)], true),
+                (vec![event(false)], false),
+            ] {
+                let _ = ctx.run_ui(sample(events), |ui| {
+                    matched = bindings.is_pressed_with_release_fallback(ui.ctx(), action, true);
+                });
+                assert_eq!(matched, expected);
+            }
+        }
+    }
+
     #[test]
     fn selection_bindings_save_load_and_unbind_without_changing_deselect() {
         let mut bindings = KeyBindings::default();

@@ -26,7 +26,7 @@ impl PaintFEApp {
                     top_menus.button(ui, t!("menu.file"), |ui| {
                         if self.assets.menu_item_shortcut_enabled(ui, Icon::MenuFileNew, &t!("menu.file.new"), true, &menu_kb, crate::config::keybindings::BindableAction::NewFile).clicked() { self.execute_menu_command(ctx, crate::config::keybindings::BindableAction::NewFile); ui.close(); }
                         if self.assets.menu_item_shortcut_enabled(ui, Icon::MenuFileOpen, &t!("menu.file.open"), true, &menu_kb, crate::config::keybindings::BindableAction::OpenFile).clicked() { self.execute_menu_command(ctx, crate::config::keybindings::BindableAction::OpenFile); ui.close(); }
-                        ui.menu_button(crate::t!("ui.recent_files"), |ui| {
+                        crate::ui::menus::submenu(ui, crate::t!("ui.recent_files"), |ui| {
                             let recent = self.settings.recent_files.clone();
                             let cap = (ctx.content_rect().width() * 0.5).clamp(1.0, 700.0);
                             let font = egui::TextStyle::Button.resolve(ui.style());
@@ -159,12 +159,12 @@ impl PaintFEApp {
                         if align_resp.clicked() { self.execute_menu_command(ctx, crate::config::keybindings::BindableAction::Menu(crate::config::commands::MenuCommand::CanvasAlign)); ui.close(); }
 
                         ui.separator();
-                        ui.menu_button(t!("menu.canvas.flip_canvas"), |ui| {
+                        crate::ui::menus::submenu(ui, t!("menu.canvas.flip_canvas"), |ui| {
                             ui.set_min_width(ui.min_rect().width().max(160.0));
                             if self.assets.menu_item_shortcut_enabled(ui, HistoryAction::FlipHorizontal.icon(), &t!("menu.canvas.flip_horizontal"), true, &menu_kb, crate::config::keybindings::BindableAction::Menu(crate::config::commands::MenuCommand::CanvasFlipHorizontal)).clicked() { self.execute_menu_command(ctx, crate::config::keybindings::BindableAction::Menu(crate::config::commands::MenuCommand::CanvasFlipHorizontal)); ui.close(); }
                             if self.assets.menu_item_shortcut_enabled(ui, HistoryAction::FlipVertical.icon(), &t!("menu.canvas.flip_vertical"), true, &menu_kb, crate::config::keybindings::BindableAction::Menu(crate::config::commands::MenuCommand::CanvasFlipVertical)).clicked() { self.execute_menu_command(ctx, crate::config::keybindings::BindableAction::Menu(crate::config::commands::MenuCommand::CanvasFlipVertical)); ui.close(); }
                         });
-                        ui.menu_button(t!("menu.canvas.rotate_canvas"), |ui| {
+                        crate::ui::menus::submenu(ui, t!("menu.canvas.rotate_canvas"), |ui| {
                             ui.set_min_width(ui.min_rect().width().max(160.0));
                             if self.show_command_button(ui,ctx,crate::config::commands::MenuCommand::CanvasStraighten) { ui.close(); }
                             if self.show_command_button(ui, ctx, crate::config::commands::MenuCommand::CanvasRotateSelection) { ui.close(); }
@@ -223,7 +223,7 @@ impl PaintFEApp {
                             ui.disable();
                         }
                         // -- Blur submenu --
-                        ui.menu_button(t!("menu.filter.blur"), |ui| {
+                        crate::ui::menus::submenu(ui, t!("menu.filter.blur"), |ui| {
                             if self.assets.menu_item_shortcut_enabled(ui, HistoryAction::GaussianBlur.icon(), &t!("menu.filter.blur.gaussian"), no_dialog, &menu_kb, crate::config::keybindings::BindableAction::FilterGaussianBlur).clicked() { self.execute_menu_command(ctx, crate::config::keybindings::BindableAction::FilterGaussianBlur); ui.close(); }
                             if self.assets.menu_item_shortcut_enabled(ui, HistoryAction::BokehBlur.icon(), &t!("menu.filter.blur.bokeh"), no_dialog, &menu_kb, crate::config::keybindings::BindableAction::FilterBokehBlur).clicked() { self.execute_menu_command(ctx, crate::config::keybindings::BindableAction::FilterBokehBlur); ui.close(); }
                             if self.assets.menu_item_shortcut_enabled(ui, HistoryAction::MotionBlur.icon(), &t!("menu.filter.blur.motion"), no_dialog, &menu_kb, crate::config::keybindings::BindableAction::FilterMotionBlur).clicked() { self.execute_menu_command(ctx, crate::config::keybindings::BindableAction::FilterMotionBlur); ui.close(); }
@@ -232,13 +232,13 @@ impl PaintFEApp {
                         });
 
                         // -- Sharpen submenu (was in Stylize + Noise) --
-                        ui.menu_button(t!("menu.filter.sharpen"), |ui| {
+                        crate::ui::menus::submenu(ui, t!("menu.filter.sharpen"), |ui| {
                             if self.assets.menu_item_shortcut_enabled(ui, HistoryAction::Sharpen.icon(), &t!("menu.filter.sharpen.sharpen"), no_dialog, &menu_kb, crate::config::keybindings::BindableAction::FilterSharpen).clicked() { self.execute_menu_command(ctx, crate::config::keybindings::BindableAction::FilterSharpen); ui.close(); }
                             if self.assets.menu_item_shortcut_enabled(ui, HistoryAction::ReduceNoise.icon(), &t!("menu.filter.sharpen.reduce_noise"), no_dialog, &menu_kb, crate::config::keybindings::BindableAction::FilterReduceNoise).clicked() { self.execute_menu_command(ctx, crate::config::keybindings::BindableAction::FilterReduceNoise); ui.close(); }
                         });
 
                         // -- Distort submenu --
-                        ui.menu_button(t!("menu.filter.distort"), |ui| {
+                        crate::ui::menus::submenu(ui, t!("menu.filter.distort"), |ui| {
                             if self.assets.menu_item_shortcut_enabled(ui, HistoryAction::Crystallize.icon(), &t!("menu.filter.distort.crystallize"), no_dialog, &menu_kb, crate::config::keybindings::BindableAction::FilterCrystallize).clicked() { self.execute_menu_command(ctx, crate::config::keybindings::BindableAction::FilterCrystallize); ui.close(); }
                             if self.assets.menu_item_shortcut_enabled(ui, HistoryAction::Dents.icon(), &t!("menu.filter.distort.dents"), no_dialog, &menu_kb, crate::config::keybindings::BindableAction::FilterDents).clicked() { self.execute_menu_command(ctx, crate::config::keybindings::BindableAction::FilterDents); ui.close(); }
                             if self.assets.menu_item_shortcut_enabled(ui, HistoryAction::Pixelate.icon(), &t!("menu.filter.distort.pixelate"), no_dialog, &menu_kb, crate::config::keybindings::BindableAction::FilterPixelate).clicked() { self.execute_menu_command(ctx, crate::config::keybindings::BindableAction::FilterPixelate); ui.close(); }
@@ -247,13 +247,13 @@ impl PaintFEApp {
                         });
 
                         // -- Noise submenu --
-                        ui.menu_button(t!("menu.filter.noise"), |ui| {
+                        crate::ui::menus::submenu(ui, t!("menu.filter.noise"), |ui| {
                             if self.assets.menu_item_shortcut_enabled(ui, HistoryAction::AddNoise.icon(), &t!("menu.filter.noise.add_noise"), no_dialog, &menu_kb, crate::config::keybindings::BindableAction::FilterAddNoise).clicked() { self.execute_menu_command(ctx, crate::config::keybindings::BindableAction::FilterAddNoise); ui.close(); }
                             if self.assets.menu_item_shortcut_enabled(ui, HistoryAction::Median.icon(), &t!("menu.filter.noise.median"), no_dialog, &menu_kb, crate::config::keybindings::BindableAction::FilterMedian).clicked() { self.execute_menu_command(ctx, crate::config::keybindings::BindableAction::FilterMedian); ui.close(); }
                         });
 
                         // -- Stylize submenu (absorbs old Artistic) --
-                        ui.menu_button(t!("menu.filter.stylize"), |ui| {
+                        crate::ui::menus::submenu(ui, t!("menu.filter.stylize"), |ui| {
                             if self.assets.menu_item_shortcut_enabled(ui, HistoryAction::Glow.icon(), &t!("menu.filter.stylize.glow"), no_dialog, &menu_kb, crate::config::keybindings::BindableAction::FilterGlow).clicked() { self.execute_menu_command(ctx, crate::config::keybindings::BindableAction::FilterGlow); ui.close(); }
                             if self.assets.menu_item_shortcut_enabled(ui, HistoryAction::Vignette.icon(), &t!("menu.filter.stylize.vignette"), no_dialog, &menu_kb, crate::config::keybindings::BindableAction::FilterVignette).clicked() { self.execute_menu_command(ctx, crate::config::keybindings::BindableAction::FilterVignette); ui.close(); }
                             if self.assets.menu_item_shortcut_enabled(ui, HistoryAction::Halftone.icon(), &t!("menu.filter.stylize.halftone"), no_dialog, &menu_kb, crate::config::keybindings::BindableAction::FilterHalftone).clicked() { self.execute_menu_command(ctx, crate::config::keybindings::BindableAction::FilterHalftone); ui.close(); }
@@ -300,7 +300,7 @@ impl PaintFEApp {
                                 .cloned()
                                 .collect();
                             if !plugins.is_empty() {
-                                ui.menu_button(t!("menu.filter.paintdotnet_plugins"), |ui| {
+                                crate::ui::menus::submenu(ui, t!("menu.filter.paintdotnet_plugins"), |ui| {
                                     for plugin in plugins {
                                         let label = format!("{} · {}", plugin.category, plugin.name);
                                         if ui
@@ -326,7 +326,7 @@ impl PaintFEApp {
                         }
 
                         // -- Glitch submenu --
-                        ui.menu_button(t!("menu.filter.glitch"), |ui| {
+                        crate::ui::menus::submenu(ui, t!("menu.filter.glitch"), |ui| {
                             if self.assets.menu_item_shortcut_enabled(ui, HistoryAction::PixelDrag.icon(), &t!("menu.filter.glitch.pixel_drag"), no_dialog, &menu_kb, crate::config::keybindings::BindableAction::FilterPixelDrag).clicked() { self.execute_menu_command(ctx, crate::config::keybindings::BindableAction::FilterPixelDrag); ui.close(); }
                             if self.assets.menu_item_shortcut_enabled(ui, HistoryAction::RgbDisplace.icon(), &t!("menu.filter.glitch.rgb_displace"), no_dialog, &menu_kb, crate::config::keybindings::BindableAction::FilterRgbDisplace).clicked() { self.execute_menu_command(ctx, crate::config::keybindings::BindableAction::FilterRgbDisplace); ui.close(); }
                         });
@@ -349,7 +349,7 @@ impl PaintFEApp {
                         // -- Custom Scripts submenu (only shown if scripts exist) --
                         if !self.custom_scripts.is_empty() {
                             ui.separator();
-                            ui.menu_button(crate::t!("theme_preset.custom"), |ui| {
+                            crate::ui::menus::submenu(ui, crate::t!("theme_preset.custom"), |ui| {
                                 let mut action: Option<CustomScriptAction> = None;
                                 for (idx, effect) in self.custom_scripts.iter().enumerate() {
                                     ui.horizontal(|ui| {
@@ -448,7 +448,7 @@ impl PaintFEApp {
                         ui.add_enabled_ui(has_project, |ui| {
                         self.show_command_toggle(ui,ctx,crate::config::commands::MenuCommand::ViewPixelGrid,self.active_project().is_some_and(|p|p.canvas_state.show_pixel_grid));
                         if let Some(project) = self.active_project_mut() {
-                            ui.menu_button(t!("guides.menu"), |ui| crate::ui::guides::menu(ui, project));
+                            crate::ui::menus::submenu(ui, t!("guides.menu"), |ui| crate::ui::guides::menu(ui, project));
                         }
 
                         self.show_command_toggle(ui,ctx,crate::config::commands::MenuCommand::ViewCmyk,self.active_project().is_some_and(|p|p.canvas_state.cmyk_preview));
@@ -479,7 +479,7 @@ impl PaintFEApp {
                         ui.separator();
 
                         // Theme submenu
-                        ui.menu_button(t!("menu.view.theme"), |ui| {
+                        crate::ui::menus::submenu(ui, t!("menu.view.theme"), |ui| {
                             ui.set_min_width(ui.min_rect().width().max(160.0));
                             let is_light =
                                 matches!(self.theme.mode, crate::theme::ThemeMode::Light);

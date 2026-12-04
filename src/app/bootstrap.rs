@@ -352,6 +352,8 @@ impl PaintFEApp {
             layer_batch_job: None,
             pending_filter_jobs: 0,
             background_removal_pending: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            layer_export_receiver: None,
             filter_error: startup_dimension_error
                 .or_else(|| crate::services::storage::initialize().warning.clone()),
             filter_ops_start_time: None,

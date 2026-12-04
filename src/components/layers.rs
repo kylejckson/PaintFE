@@ -89,6 +89,7 @@ struct DragState {
     dragging_display_idx: Option<usize>,
     dragging_folder_id: Option<u64>,
     drag_offset_y: f32,
+    last_scroll_y: Option<f32>,
     origin_display_idx: usize,
     /// Animated visual offsets per display index (elastic slide-out).
     anim_offsets: Vec<f32>,
@@ -98,6 +99,7 @@ struct DragState {
 #[derive(Debug, Clone)]
 pub enum LayerAppAction {
     ImportFromFile,
+    ExportPng(Vec<uuid::Uuid>),
     MergeSelected(Vec<uuid::Uuid>),
     FlipHorizontal,
     FlipVertical,
@@ -158,6 +160,7 @@ enum LayerAction {
 
 /// Actions from context menu
 enum ContextAction {
+    ExportPng,
     SelectAllLayers,
     SelectRange,
     ShowSelected,

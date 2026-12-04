@@ -348,35 +348,8 @@ impl PaintFEApp {
                 self.execute_menu_command(ctx, BindableAction::ResizeCanvas);
             }
 
-            // Ctrl++ / Ctrl+= — Zoom In
-            // egui 0.24 requires exact shift match in consume_key, so Ctrl+=
-            // (shift=false) and Ctrl++ (shift=true, physical Shift+=) need
-            // separate handling. We scan raw events and require only ctrl.
-            let zoom_in_pressed = kb.is_pressed(ctx, BindableAction::ViewZoomIn)
-                || ctx.input_mut(|i| {
-                    let ctrl = i.modifiers.ctrl || i.modifiers.command;
-                    if !ctrl {
-                        return false;
-                    }
-                    let pos = i.events.iter().position(|e| {
-                        matches!(
-                            e,
-                            egui::Event::Key {
-                                key: egui::Key::Equals,
-                                pressed: true,
-                                ..
-                            }
-                        )
-                    });
-                    if let Some(idx) = pos {
-                        i.events.remove(idx);
-                        true
-                    } else {
-                        false
-                    }
-                });
-            if zoom_in_pressed {
-                self.canvas.zoom_in();
+            if kb.is_pressed(ctx, BindableAction::ViewZoomIn) {
+                self.execute_menu_command(ctx, BindableAction::ViewZoomIn);
             }
 
             // Ctrl+- — Zoom Out

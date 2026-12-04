@@ -255,6 +255,8 @@ pub struct PaintFEApp {
     pending_filter_jobs: usize,
     background_removal_pending: bool,
     filter_error: Option<String>,
+    #[cfg(not(target_arch = "wasm32"))]
+    layer_export_receiver: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
     /// Time when filter operations started (for elapsed time display)
     filter_ops_start_time: Option<f64>,
     /// Human-readable description of the currently running filter operation.

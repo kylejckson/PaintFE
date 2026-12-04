@@ -6,6 +6,16 @@ The format is loosely based on [Keep a Changelog](https://keepachangelog.com/en/
 
 ---
 
+## [1.5.9] - 2026-12-04
+
+- Scroll the Layers panel automatically when dragging near its top or bottom edge, and use the wheel or arrows to scroll long menus.
+- Save individual or selected layers as named PNGs on desktop.
+- Preserve `+` shortcuts across restarts and improve handling of shifted Crop to Selection and Paste as New Layer shortcuts on Linux.
+
+The Layers context menu now groups related commands, with actions for the whole stack under **All Layers**. Batch PNG exports add a suffix when a filename is already taken.
+
+Related to issues 266, 267 and 268.
+
 ## [1.5.8] - 2026-12-03
 
 - Prevent a crash when pasting after deleting the last layer.

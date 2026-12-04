@@ -56,7 +56,7 @@ impl TopMenus {
         {
             popup = popup.open_memory(Some(true.into()));
         }
-        popup.show(contents);
+        popup.show(|ui| scrollable(ui, contents));
         if egui::Popup::is_id_open(ui.ctx(), id) {
             ui.ctx()
                 .data_mut(|data| data.insert_temp(self.active_id, id));
@@ -73,8 +73,45 @@ pub fn context_menu(
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .show(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            contents(ui);
+            scrollable(ui, contents);
         })
+}
+
+pub fn submenu(
+    ui: &mut egui::Ui,
+    title: impl Into<egui::WidgetText>,
+    contents: impl FnOnce(&mut egui::Ui),
+) {
+    ui.menu_button(title, |ui| scrollable(ui, contents));
+}
+
+fn scrollable(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) {
+    let height = (ui.ctx().content_rect().height() * 0.8 - 28.0).max(40.0);
+    let scroll = egui::ScrollArea::vertical()
+        .id_salt("menu_scroll")
+        .max_height(height)
+        .auto_shrink([true, true])
+        .show(ui, contents);
+    let max = (scroll.content_size.y - scroll.inner_rect.height()).max(0.0);
+    if max > 0.5 {
+        let mut state = scroll.state;
+        let step = scroll.inner_rect.height() * 0.6;
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(state.offset.y > 0.5, egui::Button::new("▲"))
+                .clicked()
+            {
+                state.offset.y = (state.offset.y - step).max(0.0);
+            }
+            if ui
+                .add_enabled(state.offset.y < max - 0.5, egui::Button::new("▼"))
+                .clicked()
+            {
+                state.offset.y = (state.offset.y + step).min(max);
+            }
+        });
+        state.store(ui.ctx(), scroll.id);
+    }
 }
 
 pub fn row_size(ui: &egui::Ui, width: f32, height: f32) -> egui::Vec2 {
@@ -89,6 +126,50 @@ pub fn row_size(ui: &egui::Ui, width: f32, height: f32) -> egui::Vec2 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn issue_267_short_menu_viewport_scrolls_to_later_items() {
+        let ctx = egui::Context::default();
+        let mut first_row_top = 0.0;
+        let render = |events, top: &mut f32| {
+            let _ = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(420.0, 240.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    super::scrollable(ui, |ui| {
+                        for index in 0..35 {
+                            let row = ui.label(format!("Menu item {index}"));
+                            if index == 0 {
+                                *top = row.rect.top();
+                            }
+                        }
+                    });
+                },
+            );
+        };
+        render(vec![], &mut first_row_top);
+        let start = first_row_top;
+        render(
+            vec![
+                egui::Event::PointerMoved(egui::pos2(36.0, 75.0)),
+                egui::Event::MouseWheel {
+                    phase: egui::TouchPhase::Move,
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -140.0),
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            &mut first_row_top,
+        );
+        render(vec![], &mut first_row_top);
+        assert!(first_row_top < start);
+    }
+
     use super::*;
     use crate::config::{brushes::Assets, icons::Icon};
 
