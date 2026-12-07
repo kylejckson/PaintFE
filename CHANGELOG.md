@@ -6,6 +6,14 @@ The format is loosely based on [Keep a Changelog](https://keepachangelog.com/en/
 
 ---
 
+## [1.5.10] - 2026-12-07
+
+- Restore readable arrows in History entries for layer moves.
+- Restore readable arrows in History entries for layer renames.
+- Keep Layers context menu icons steady near window edges, including at fractional display scales.
+
+Related to issues 266 and 267.
+
 ## [1.5.9] - 2026-12-04
 
 - Scroll the Layers panel automatically when dragging near its top or bottom edge, and use the wheel or arrows to scroll long menus.

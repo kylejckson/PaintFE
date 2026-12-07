@@ -1,5 +1,25 @@
 use super::*;
 
+#[test]
+fn issue_266_move_and_rename_history_use_readable_arrows() {
+    for (from_index, to_index) in [(0, 2), (2, 0)] {
+        let entry = LayerOpCommand::new(LayerOperation::Move {
+            from_index,
+            to_index,
+        });
+        assert_eq!(
+            entry.description(),
+            format!("Move Layer {from_index} \u{2192} {to_index}")
+        );
+    }
+    let entry = LayerOpCommand::new(LayerOperation::Rename {
+        index: 0,
+        old_name: "Ink".into(),
+        new_name: "Line art".into(),
+    });
+    assert_eq!(entry.description(), "Rename: Ink \u{2192} Line art");
+}
+
 fn contains_texture(shape: &egui::epaint::Shape, id: egui::TextureId) -> bool {
     match shape {
         egui::epaint::Shape::Mesh(mesh) => mesh.texture_id == id,

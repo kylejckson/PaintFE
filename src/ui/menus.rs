@@ -87,11 +87,17 @@ pub fn submenu(
 
 fn scrollable(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) {
     let height = (ui.ctx().content_rect().height() * 0.8 - 28.0).max(40.0);
+    let horizontal_margin = ui.spacing().scroll.content_margin.sum().x;
     let scroll = egui::ScrollArea::vertical()
         .id_salt("menu_scroll")
         .max_height(height)
         .auto_shrink([true, true])
-        .show(ui, contents);
+        .show_viewport(ui, |ui, viewport| {
+            // The scroll area rounds both edges independently. Do not feed that
+            // scaled width back into the popup alignment on the next frame.
+            ui.set_max_width((viewport.width() - horizontal_margin).max(0.0));
+            contents(ui);
+        });
     let max = (scroll.content_size.y - scroll.inner_rect.height()).max(0.0);
     if max > 0.5 {
         let mut state = scroll.state;
@@ -172,6 +178,61 @@ mod tests {
 
     use super::*;
     use crate::config::{brushes::Assets, icons::Icon};
+
+    #[test]
+    fn issue_267_context_menu_stays_still_near_window_edges() {
+        for (scale, x) in [(1.0, 600.0), (1.25, 396.3), (1.5, 385.0), (1.75, 380.0)] {
+            let ctx = egui::Context::default();
+            ctx.set_pixels_per_point(scale);
+            let pos = egui::pos2(x, 260.0);
+            let press = |pressed| egui::Event::PointerButton {
+                pos,
+                pressed,
+                button: egui::PointerButton::Secondary,
+                modifiers: egui::Modifiers::NONE,
+            };
+            let frame = |events| {
+                let mut row = None;
+                let _ = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(640.0, 360.0),
+                        )),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        let trigger = ui.interact(
+                            ui.max_rect(),
+                            egui::Id::new("layer"),
+                            egui::Sense::click(),
+                        );
+                        context_menu(&trigger, |ui| {
+                            let size = row_size(ui, 248.25, 26.0);
+                            row = Some(ui.allocate_exact_size(size, egui::Sense::click()).0);
+                            for index in 0..16 {
+                                let _ = ui.button(format!("Action {index}"));
+                            }
+                        });
+                    },
+                );
+                row
+            };
+            frame(vec![]);
+            frame(vec![egui::Event::PointerMoved(pos), press(true)]);
+            frame(vec![press(false)]);
+            let left_edges: Vec<_> = (0..12)
+                .map(|_| frame(vec![]).expect("popup is open").left())
+                .collect();
+            assert!(
+                left_edges[5..]
+                    .windows(2)
+                    .all(|pair| (pair[0] - pair[1]).abs() < 0.01),
+                "context menu oscillated at scale {scale}, x={x}: {left_edges:?}"
+            );
+        }
+    }
 
     #[test]
     fn root_menus_switch_on_hover_only_when_this_bar_has_an_open_menu() {

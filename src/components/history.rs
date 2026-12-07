@@ -752,7 +752,7 @@ impl Command for LayerOpCommand {
                 from_index,
                 to_index,
             } => {
-                format!("Move Layer {} â†’ {}", from_index, to_index)
+                format!("Move Layer {from_index} \u{2192} {to_index}")
             }
             LayerOperation::Opacity {
                 index, new_opacity, ..
@@ -769,7 +769,7 @@ impl Command for LayerOpCommand {
             LayerOperation::Rename {
                 old_name, new_name, ..
             } => {
-                format!("Rename: {} â†’ {}", old_name, new_name)
+                format!("Rename: {old_name} \u{2192} {new_name}")
             }
             LayerOperation::Duplicate { name, .. } => {
                 format!("Duplicate: {}", name)
