@@ -58,7 +58,16 @@ pub fn decode_image_bytes(bytes: &[u8]) -> image::ImageResult<DynamicImage> {
     let (width, height) = decoder.dimensions();
     validate_open_dimensions(width, height)
         .map_err(|message| ImageError::IoError(std::io::Error::other(message)))?;
-    DynamicImage::from_decoder(decoder)
+    decode_oriented(decoder)
+}
+
+fn decode_oriented(mut decoder: impl image::ImageDecoder) -> image::ImageResult<DynamicImage> {
+    // Read metadata before consuming the decoder. Broken optional metadata
+    // should not prevent otherwise readable photos from opening.
+    let orientation = decoder.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut pixels = DynamicImage::from_decoder(decoder)?;
+    pixels.apply_orientation(orientation);
+    Ok(pixels)
 }
 
 /// Decode once: custom decoders may already decode pixels to discover dimensions.
@@ -84,7 +93,7 @@ pub fn decode_image_path(path: &Path) -> image::ImageResult<DynamicImage> {
         .into_decoder()?;
     validate_open_dimensions(decoder.dimensions().0, decoder.dimensions().1)
         .map_err(|e| ImageError::IoError(std::io::Error::other(e)))?;
-    DynamicImage::from_decoder(decoder)
+    decode_oriented(decoder)
 }
 
 /// Minimum frame delay in milliseconds for animated images.

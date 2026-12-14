@@ -199,7 +199,7 @@ impl ToolsPanel {
             Tool::Lasso => "Click to place points, or drag freehand, to create an irregular selection.".into(),
             Tool::Zoom => "Click to zoom in. Drag a rectangle to zoom to area. Hold Alt to zoom out.".into(),
             Tool::Pan => "Click and drag to pan the canvas viewport.".into(),
-            Tool::CloneStamp => "Ctrl+click to set source. Then paint to clone from source area.".into(),
+            Tool::CloneStamp => t!("ctx.clone_stamp.set_source"),
             Tool::ContentAwareBrush => "Paint over an area to remove it using content-aware fill.".into(),
             Tool::Liquify => "Click and drag to push/warp pixels in the brush direction.".into(),
             Tool::MeshWarp => "Drag control points to warp the image with a smooth mesh grid.".into(),

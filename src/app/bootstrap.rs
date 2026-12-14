@@ -1057,6 +1057,7 @@ impl PaintFEApp {
                 _ => crate::ops::transform::Interpolation::Bilinear,
             };
         self.tools_panel.move_anti_aliasing = self.settings.persisted_move_anti_aliasing;
+        self.tools_panel.selection_resize_aa = self.settings.persisted_selection_resize_aa;
         self.tools_panel.stroke_stabilization = self.settings.persisted_stroke_stabilization;
         self.tools_panel.text_state.font_family = crate::ops::text::resolve_font_family_preference(
             &self.settings.persisted_text_font_family,
@@ -1194,6 +1195,7 @@ impl PaintFEApp {
         }
         .hash(&mut hasher);
         self.tools_panel.move_anti_aliasing.hash(&mut hasher);
+        self.tools_panel.selection_resize_aa.hash(&mut hasher);
         self.tools_panel.text_state.font_family.hash(&mut hasher);
 
         hasher.finish()
@@ -1424,6 +1426,7 @@ impl PaintFEApp {
         }
         .to_string();
         self.settings.persisted_move_anti_aliasing = self.tools_panel.move_anti_aliasing;
+        self.settings.persisted_selection_resize_aa = self.tools_panel.selection_resize_aa;
         self.settings.persisted_stroke_stabilization = self.tools_panel.stroke_stabilization;
         self.settings.persisted_text_font_family = self.tools_panel.text_state.font_family.clone();
 

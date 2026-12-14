@@ -629,6 +629,9 @@ jobs:
           cp -R linux/paintdotnet-host PaintFE-linux-x64/paintdotnet-host
           zip -r PaintFE-windows-x64.zip PaintFE-windows-x64
           tar -czf PaintFE-linux-x64.tar.gz PaintFE-linux-x64
+          # Keep stable download URLs for existing clients and AUR recipes.
+          cp PaintFE-windows-x64.zip "PaintFE-windows-x64-${GITHUB_REF_NAME}.zip"
+          cp PaintFE-linux-x64.tar.gz "PaintFE-linux-x64-${GITHUB_REF_NAME}.tar.gz"
 
       - name: Generate Homebrew cask
         run: |
@@ -647,6 +650,7 @@ jobs:
             linux/paintdotnet-host/PaintFE.PaintDotNetHost \
             linux/paintdotnet-host/PaintFE.PaintDotNetHost.sha256 \
             PaintFE-windows-x64.zip PaintFE-linux-x64.tar.gz \
+            "PaintFE-windows-x64-${GITHUB_REF_NAME}.zip" "PaintFE-linux-x64-${GITHUB_REF_NAME}.tar.gz" \
             packages/PaintFE-linux-x64.deb packages/PaintFE-linux-x64.rpm \
             macos/PaintFE-macOS-arm64.dmg macos/PaintFE-macOS-x86_64.dmg \
             | sed 's|windows/||; s|linux/||; s|macos/||; s|packages/||' \
@@ -668,6 +672,8 @@ jobs:
             dist/linux/PaintFE-x86_64.AppImage
             dist/PaintFE-windows-x64.zip
             dist/PaintFE-linux-x64.tar.gz
+            dist/PaintFE-windows-x64-${{ github.ref_name }}.zip
+            dist/PaintFE-linux-x64-${{ github.ref_name }}.tar.gz
             dist/packages/PaintFE-linux-x64.deb
             dist/packages/PaintFE-linux-x64.rpm
             dist/macos/PaintFE-macOS-arm64.dmg

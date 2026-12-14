@@ -2042,6 +2042,7 @@ pub struct ToolsPanel {
     pub shapes_state: ShapesToolState,
     pub move_interpolation: crate::ops::transform::Interpolation,
     pub move_anti_aliasing: bool,
+    pub selection_resize_aa: bool,
     /// Stroke stabilization (0.0 = raw pointer path, 0.9 = heavy smoothing).
     /// Applied as an EMA on brush/eraser pointer samples. The Pencil tool is
     /// always raw regardless of this value (pixel-exact placement).
@@ -2166,6 +2167,7 @@ impl Default for ToolsPanel {
             shapes_state: ShapesToolState::default(),
             move_interpolation: crate::ops::transform::Interpolation::Bilinear,
             move_anti_aliasing: true,
+            selection_resize_aa: true,
             stroke_stabilization: 0.0,
             pending_open_add_shape: false,
             pending_delete_shape: None,
@@ -2327,9 +2329,39 @@ pub struct ZoomToolState {
     pub zoom_out_mode: bool,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CloneTip {
+    #[default]
+    Circle,
+    Square,
+    Oval,
+    Diamond,
+}
+
+impl CloneTip {
+    fn label(self) -> String {
+        match self {
+            Self::Circle => crate::t!("ui.circle"),
+            Self::Square => crate::t!("ui.square"),
+            Self::Oval => crate::t!("tools.brush.preset_oval"),
+            Self::Diamond => crate::t!("shape.diamond"),
+        }
+    }
+
+    fn distance(self, x: f32, y: f32) -> f32 {
+        match self {
+            Self::Circle => (x*x + y*y).sqrt(),
+            Self::Square => x.abs().max(y.abs()),
+            Self::Oval => (x*x + 4.0*y*y).sqrt(),
+            Self::Diamond => x.abs() + y.abs(),
+        }
+    }
+}
+
 /// State for the Clone Stamp tool.
 #[derive(Clone, Debug, Default)]
 pub struct CloneStampState {
+    pub tip: CloneTip,
     /// Source point in canvas coordinates (set via Alt+Click).
     pub source: Option<Pos2>,
     /// Offset from source to current paint position, locked on first stroke.

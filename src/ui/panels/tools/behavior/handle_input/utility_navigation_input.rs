@@ -32,8 +32,25 @@ impl ToolsPanel {
             // CLONE STAMP - Alt+click to set source, then paint from offset
             // ================================================================
             Tool::CloneStamp => {
-                // Guard: auto-rasterize text layers before destructive clone stamp
-                if (is_primary_pressed || is_secondary_down)
+                let alt_held = ui.input(|i| i.modifiers.alt);
+                if !alt_held && is_primary_pressed && self.brush_resize_drag_modifier_held(ui)
+                    && let Some((x, y)) = canvas_pos_unclamped.or(canvas_pos_f32)
+                {
+                    self.tool_state.brush_resize_drag_origin = Some(Pos2::new(x, y));
+                    self.tool_state.brush_resize_drag_start_size = self.properties.size;
+                    self.tool_state.brush_resize_drag_active = false;
+                }
+                if let Some(origin) = self.tool_state.brush_resize_drag_origin {
+                    if !is_primary_down {
+                        self.tool_state.brush_resize_drag_origin = None;
+                        self.tool_state.brush_resize_drag_active = false;
+                    } else if let Some((x, y)) = canvas_pos_unclamped.or(canvas_pos_f32) {
+                        self.update_brush_resize_drag(ui, origin, Pos2::new(x, y));
+                    }
+                    return;
+                }
+                // Only painting needs rasterisation.
+                if !alt_held && self.clone_stamp_state.source.is_some() && (is_primary_pressed || is_secondary_down)
                     && let Some(layer) = canvas_state.layers.get(canvas_state.active_layer_index)
                     && layer.is_text_layer()
                 {
@@ -42,23 +59,22 @@ impl ToolsPanel {
                 }
 
                 let is_painting = is_primary_down || is_secondary_down;
-                let alt_held = ui.input(|i| i.modifiers.alt);
 
                 // Enter/Escape: clear source point
-                if enter_pressed || escape_pressed_global {
+                if (enter_pressed || escape_pressed_global) && self.tool_state.last_pos.is_none() {
                     self.clone_stamp_state.source = None;
                     self.clone_stamp_state.offset = None;
                     self.clone_stamp_state.offset_locked = false;
                 }
 
                 // Alt+Click: set source point
-                if alt_held && is_primary_clicked {
+                if alt_held && self.tool_state.last_pos.is_none() && is_primary_clicked {
                     if let Some(pos_f) = canvas_pos_f32 {
                         self.clone_stamp_state.source = Some(Pos2::new(pos_f.0, pos_f.1));
                         self.clone_stamp_state.offset = None;
                         self.clone_stamp_state.offset_locked = false;
                     }
-                } else if !alt_held && self.clone_stamp_state.source.is_some() {
+                } else if (!alt_held || self.tool_state.last_pos.is_some()) && self.clone_stamp_state.source.is_some() {
                     // Normal painting with clone source
                     if is_painting {
                         let current_f32 = canvas_pos_f32
@@ -85,20 +101,9 @@ impl ToolsPanel {
                                     HistoryAction::CloneStamp.label("Clone Stamp"),
                                 );
 
+                                canvas_state.clear_preview_state();
                                 // Init preview layer
-                                if canvas_state.preview_layer.is_none()
-                                    || canvas_state.preview_layer.as_ref().unwrap().width()
-                                        != canvas_state.width
-                                    || canvas_state.preview_layer.as_ref().unwrap().height()
-                                        != canvas_state.height
-                                {
-                                    canvas_state.preview_layer = Some(TiledImage::new(
-                                        canvas_state.width,
-                                        canvas_state.height,
-                                    ));
-                                } else if let Some(ref mut preview) = canvas_state.preview_layer {
-                                    preview.clear();
-                                }
+                                canvas_state.preview_layer = Some(TiledImage::new(canvas_state.width, canvas_state.height));
                                 canvas_state.preview_blend_mode = BlendMode::Normal;
                             }
 
@@ -125,7 +130,7 @@ impl ToolsPanel {
                                         offset,
                                     )
                                 } else {
-                                    self.clone_stamp_circle(canvas_state, (pos.0, pos.1), offset)
+                                    self.clone_stamp_dab(canvas_state, (pos.0, pos.1), offset)
                                 };
                                 frame_dirty_rect = frame_dirty_rect.union(modified_rect);
                                 self.tool_state.last_precise_pos = Some(Pos2::new(pos.0, pos.1));
@@ -145,7 +150,8 @@ impl ToolsPanel {
                         if self.tool_state.last_pos.is_some() {
                             *stroke_event = self.stroke_tracker.finish(canvas_state);
                             self.commit_bezier_to_layer(canvas_state, primary_color_f32);
-                            canvas_state.clear_preview_state();
+                            canvas_state.defer_preview_clear();
+                            ui.ctx().request_repaint();
                             if let Some(ev) = stroke_event.as_ref() {
                                 canvas_state.mark_dirty(Some(ev.bounds.expand(12.0)));
                             } else {

@@ -6,6 +6,26 @@ The format is loosely based on [Keep a Changelog](https://keepachangelog.com/en/
 
 ---
 
+## [1.5.11] - 2026-12-14
+
+- Added more brush shapes, resizing and source targeting improvements to Clone Stamp.
+- JPEG photographs now open with their correct orientation.
+- Portable release archives now include the PaintFE version number.
+
+**Improvements**
+
+- Added Square, Oval and Diamond tips to Clone Stamp.
+- Added Shift-drag resizing and a live crosshair when choosing a clone source.
+- Simplified Move Selection controls and separated resize anti-aliasing from Move Pixels.
+- Preserved existing download links alongside versioned archives.
+
+**Bug fixes**
+
+- Improved Clone Stamp preview rendering to reduce flickering when applying strokes.
+- Applied EXIF orientation when opening photographs, including rotated and mirrored images.
+
+Related to issues 269, 270, 271 and 272.
+
 ## [1.5.10] - 2026-12-07
 
 - Restore readable arrows in History entries for layer moves.

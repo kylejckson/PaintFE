@@ -386,6 +386,7 @@ pub struct AppSettings {
     pub persisted_shapes_corner_radius: f32,
     pub persisted_move_interpolation: String,
     pub persisted_move_anti_aliasing: bool,
+    pub persisted_selection_resize_aa: bool,
     /// Stroke stabilization strength (0.0 = raw pointer path, 0.9 = heavy).
     pub persisted_stroke_stabilization: f32,
 
@@ -630,6 +631,7 @@ impl Default for AppSettings {
             persisted_shapes_corner_radius: 10.0,
             persisted_move_interpolation: "bilinear".to_string(),
             persisted_move_anti_aliasing: true,
+            persisted_selection_resize_aa: true,
             persisted_stroke_stabilization: 0.0,
 
             // Advanced Customization defaults
@@ -1810,6 +1812,10 @@ impl AppSettings {
             self.persisted_move_anti_aliasing
         ));
         content.push_str(&format!(
+            "persisted_selection_resize_aa={}\n",
+            self.persisted_selection_resize_aa
+        ));
+        content.push_str(&format!(
             "persisted_stroke_stabilization={}\n",
             self.persisted_stroke_stabilization
         ));
@@ -2473,6 +2479,9 @@ impl AppSettings {
                 }
                 "persisted_move_anti_aliasing" => {
                     s.persisted_move_anti_aliasing = val == "true";
+                }
+                "persisted_selection_resize_aa" => {
+                    s.persisted_selection_resize_aa = val == "true";
                 }
                 "persisted_text_font_family" => {
                     s.persisted_text_font_family = val.to_string();

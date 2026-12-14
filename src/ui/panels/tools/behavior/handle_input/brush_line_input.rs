@@ -59,7 +59,6 @@ impl ToolsPanel {
                         .is_some_and(|l| l.has_live_mask());
                 let supports_resize_drag = matches!(self.active_tool, Tool::Brush | Tool::Eraser);
                 let resize_modifier_held = supports_resize_drag && !is_paint_contact && self.brush_resize_drag_modifier_held(ui);
-                let resize_drag_threshold = 4.0;
 
                 if supports_resize_drag
                     && is_primary_pressed
@@ -83,18 +82,7 @@ impl ToolsPanel {
                         .or(canvas_pos.map(|(x, y)| (x as f32, y as f32)));
                     if is_primary_down {
                         if let Some((x, y)) = current_drag_pos {
-                            let current = Pos2::new(x, y);
-                            let delta = current - origin;
-                            if self.tool_state.brush_resize_drag_active
-                                || delta.length() >= resize_drag_threshold
-                            {
-                                self.tool_state.brush_resize_drag_active = true;
-                                self.properties.size =
-                                    (self.tool_state.brush_resize_drag_start_size + delta.x)
-                                        .clamp(1.0, 999.0);
-                                self.reset_brush_pointer_state();
-                                ui.ctx().request_repaint();
-                            }
+                            self.update_brush_resize_drag(ui, origin, Pos2::new(x, y));
                         }
                         return;
                     }

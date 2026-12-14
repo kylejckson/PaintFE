@@ -85,7 +85,8 @@ impl ToolsPanel {
                         self.show_move_options(ui);
                     }
                     Tool::MoveSelection => {
-                        self.show_move_options(ui);
+                        ui.label(t!("ui.resize_method"));
+                        ui.checkbox(&mut self.selection_resize_aa, t!("ui.anti_aliasing"));
                     }
                     Tool::MagicWand => {
                         self.show_magic_wand_options(ui);
@@ -143,7 +144,7 @@ impl ToolsPanel {
                         self.show_shapes_options(ui, assets);
                     }
                     Tool::CloneStamp => {
-                        self.show_clone_stamp_options(ui);
+                        self.show_clone_stamp_options(ui, assets);
                     }
                     Tool::ContentAwareBrush => {
                         self.show_content_aware_options(ui);
@@ -1229,15 +1230,17 @@ impl ToolsPanel {
         }
     }
 
-    fn show_clone_stamp_options(&mut self, ui: &mut egui::Ui) {
-        // Size
-        ui.label(t!("ctx.size"));
-        ui.add(
-            crate::ui::controls::Numeric::new(&mut self.properties.size)
-                .range(1.0..=256.0)
-                .speed(0.5)
-                .suffix("px"),
-        );
+    fn show_clone_stamp_options(&mut self, ui: &mut egui::Ui, assets: &Assets) {
+        ui.label(t!("ui.tip"));
+        egui::ComboBox::from_id_salt("clone_tip")
+            .selected_text(self.clone_stamp_state.tip.label())
+            .show_ui(ui, |ui| {
+                for tip in [CloneTip::Circle, CloneTip::Square, CloneTip::Oval, CloneTip::Diamond] {
+                    ui.selectable_value(&mut self.clone_stamp_state.tip, tip, tip.label());
+                }
+            });
+        ui.separator();
+        self.show_size_widget(ui, "clone_size", assets);
         ui.separator();
 
         // Hardness

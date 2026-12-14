@@ -256,6 +256,13 @@ pub(super) fn tool_frame(
                 Tool::MovePixels | Tool::MoveSelection | Tool::Text
             ) {
                 app.update_runtime_input(ui.ctx());
+                // The canvas view normally forwards the drag to the floating pixels.
+                // Committing an untouched overlay correctly produces no History entry.
+                if app.tools_panel.active_tool == Tool::MovePixels
+                    && let Some(overlay) = app.paste_overlay.as_mut()
+                {
+                    overlay.handle_input(ui, rect, rect, app.canvas.zoom, false);
+                }
             }
             let tools = &mut app.tools_panel;
             let state = &mut app.projects[0].canvas_state;

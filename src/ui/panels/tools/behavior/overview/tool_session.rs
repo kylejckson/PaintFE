@@ -8,6 +8,17 @@ impl ToolsPanel {
         })
     }
 
+    fn update_brush_resize_drag(&mut self, ui: &egui::Ui, origin: Pos2, current: Pos2) {
+        let delta = current - origin;
+        if self.tool_state.brush_resize_drag_active || delta.length() >= 4.0 {
+            self.tool_state.brush_resize_drag_active = true;
+            self.properties.size = (self.tool_state.brush_resize_drag_start_size + delta.x)
+                .clamp(1.0, 999.0);
+            self.reset_brush_pointer_state();
+            ui.ctx().request_repaint();
+        }
+    }
+
     fn reset_brush_pointer_state(&mut self) {
         self.paint_target = None;
         self.brush_sweeps = [None; 4];

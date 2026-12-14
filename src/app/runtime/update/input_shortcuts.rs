@@ -1561,7 +1561,7 @@ impl PaintFEApp {
                     .and_then(|project| project.canvas_state.selection_transform_preview_bounds);
                 let resize_handle = self.move_sel_handle;
                 let source_bounds = self.move_sel_start_bounds;
-                let anti_alias = self.tools_panel.move_anti_aliasing;
+                let anti_alias = self.tools_panel.selection_resize_aa;
                 if let Some(before) = self.move_sel_start_mask.take()
                     && let Some(project) = self.active_project_mut()
                 {

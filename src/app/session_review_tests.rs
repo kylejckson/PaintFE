@@ -1943,11 +1943,24 @@ fn straighten_commits_with_enter_on_the_runtime_input_path() {
 
 #[test]
 fn eraser_resize_drag_does_not_paint_or_change_brush_size() {
+    resize_drag_without_paint(Tool::Eraser);
+}
+
+#[test]
+fn clone_stamp_resize_drag_does_not_clone_or_change_source() {
+    resize_drag_without_paint(Tool::CloneStamp);
+}
+
+fn resize_drag_without_paint(tool: Tool) {
     let mut app = app();
     let ctx = context();
     app.tools_panel.change_tool(Tool::Brush);
     app.tools_panel.properties.size = 19.;
-    app.tools_panel.change_tool(Tool::Eraser);
+    app.tools_panel.change_tool(tool);
+    let source = Some(egui::pos2(4., 4.));
+    if tool == Tool::CloneStamp {
+        app.tools_panel.clone_stamp_state.source = source;
+    }
     app.tools_panel.properties.size = 10.;
     let before = app.projects[0].canvas_state.layers[0]
         .pixels
@@ -1992,6 +2005,11 @@ fn eraser_resize_drag_does_not_paint_or_change_brush_size() {
             .to_rgba_image(),
         before
     );
+    if tool == Tool::CloneStamp {
+        assert_eq!(app.tools_panel.clone_stamp_state.source, source);
+        assert!(app.projects[0].canvas_state.preview_layer.is_none());
+        return;
+    }
     app.tools_panel.change_tool(Tool::Brush);
     assert_eq!(app.tools_panel.properties.size, 19.);
 }
@@ -2731,4 +2749,72 @@ fn selection_rotation_shortcuts_reject_text_and_mask_targets_before_cutting_pixe
             );
         }
     }
+}
+
+#[test]
+fn clone_stamp_holds_preview_through_release_and_restarts_cleanly() {
+    let mut app = app();
+    let ctx = context();
+    app.tools_panel.change_tool(Tool::CloneStamp);
+    app.tools_panel.properties.size = 3.;
+    app.tools_panel.clone_stamp_state.source = Some(egui::pos2(4.5, 4.5));
+    let ink = image::Rgba([235, 65, 22, 255]);
+    *app.projects[0].canvas_state.layers[0].pixels.get_pixel_mut(4, 4) = ink;
+    tool_frame(&mut app, &ctx, (8., 8.), vec![]);
+    for x in [12, 22] {
+        let point = (x as f32 + 0.5, 10.5);
+        let pos = egui::pos2(100. + point.0 * 4., 100. + point.1 * 4.);
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        tool_frame(&mut app, &ctx, point, vec![egui::Event::PointerMoved(pos), button(true)]);
+        let state = &app.projects[0].canvas_state;
+        assert!(!state.preview_clear_pending);
+        assert_eq!(*state.preview_layer.as_ref().unwrap().get_pixel(x, 10), ink);
+        tool_frame(&mut app, &ctx, point, vec![button(false)]);
+        let state = &app.projects[0].canvas_state;
+        assert!(state.preview_clear_pending);
+        assert_eq!(*state.layers[0].pixels.get_pixel(x, 10), ink);
+    }
+    assert_eq!(app.projects[0].history.undo_count(), 2);
+}
+
+#[test]
+fn clone_stamp_alt_click_sets_source_without_paint() {
+    let mut app = app();
+    let ctx = context();
+    app.tools_panel.change_tool(Tool::CloneStamp);
+    let frame = |app: &mut PaintFEApp, events| {
+        let _ = ctx.run_ui(
+            egui::RawInput {
+                events,
+                modifiers: egui::Modifiers::ALT,
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(900., 700.),
+                )),
+                ..Default::default()
+            },
+            |ui| app.show_runtime_canvas_tail(&ctx, ui, false),
+        );
+    };
+    for _ in 0..3 {
+        frame(&mut app, vec![]);
+    }
+    let pos = app.canvas.last_image_rect.unwrap().center();
+    let button = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::ALT,
+    };
+    frame(&mut app, vec![egui::Event::PointerMoved(pos), button(true)]);
+    frame(&mut app, vec![button(false)]);
+    let source = app.tools_panel.clone_stamp_state.source.unwrap();
+    assert!(source.distance(egui::pos2(16., 12.)) < 0.1);
+    assert_eq!(app.projects[0].history.undo_count(), 0);
+    assert!(app.projects[0].canvas_state.preview_layer.is_none());
 }

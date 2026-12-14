@@ -156,7 +156,11 @@ impl ToolsPanel {
     fn commit_bezier_to_layer(&self, canvas_state: &mut CanvasState, _color_f32: [f32; 4]) {
         let width = canvas_state.width;
         let height = canvas_state.height;
-        let blend_mode = self.properties.blending_mode;
+        let blend_mode = if self.active_tool == Tool::CloneStamp {
+            BlendMode::Normal
+        } else {
+            self.properties.blending_mode
+        };
 
         // Extract only populated chunk data from preview (clone to release borrow)
         let preview_chunks: Vec<(u32, u32, image::RgbaImage)> = match &canvas_state.preview_layer {

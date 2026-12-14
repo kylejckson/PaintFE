@@ -2,14 +2,19 @@ impl ToolsPanel {
     // CLONE STAMP helpers
     // ================================================================
 
-    /// Stamp a single circle for clone stamp: sample from source layer at offset
-    fn clone_stamp_circle(
+    /// Stamp a single footprint for clone stamp: sample from source layer at offset
+    fn clone_stamp_dab(
         &self,
         canvas_state: &mut CanvasState,
         pos: (f32, f32),
         offset: Vec2,
     ) -> Rect {
-        let (cx, cy) = pos;
+        let pos = pixel_aligned_brush_center(
+            pos,
+            self.properties.size,
+            !self.properties.anti_aliased || self.properties.size <= 1.,
+        );
+        let (cx, cy) = (pos.0 - 0.5, pos.1 - 0.5);
         let radius = self.properties.size / 2.0;
         let width = canvas_state.width;
         let height = canvas_state.height;
@@ -19,35 +24,24 @@ impl ToolsPanel {
         let min_y = (cy - radius).max(0.0) as u32;
         let max_y = ((cy + radius) as u32).min(height.saturating_sub(1));
 
-        // Get source layer pointer for safe aliasing
+        // Sample the unchanged source throughout the stroke.
         let layer = match canvas_state.layers.get(canvas_state.active_layer_index) {
             Some(l) => l,
             None => return Rect::NOTHING,
         };
-        let src_ptr = &layer.pixels as *const TiledImage;
-        let sel_ptr = canvas_state
-            .selection_mask
-            .as_ref()
-            .map(|m| m as *const GrayImage);
-
+        let source = &layer.pixels;
         if let Some(ref mut preview) = canvas_state.preview_layer {
             for y in min_y..=max_y {
                 for x in min_x..=max_x {
                     // Selection mask check
-                    if let Some(mask_p) = sel_ptr {
-                        let mask = unsafe { &*mask_p };
-                        if x < mask.width() && y < mask.height() {
-                            if mask.get_pixel(x, y).0[0] == 0 {
-                                continue;
-                            }
-                        } else {
-                            continue;
-                        }
+                    if canvas_state.selection_mask.as_ref().is_some_and(|m| {
+                        x >= m.width() || y >= m.height() || m.get_pixel(x, y)[0] == 0
+                    }) {
+                        continue;
                     }
-
                     let dx = x as f32 - cx;
                     let dy = y as f32 - cy;
-                    let dist = (dx * dx + dy * dy).sqrt();
+                    let dist = self.clone_stamp_state.tip.distance(dx, dy);
                     if dist > radius {
                         continue;
                     }
@@ -64,7 +58,7 @@ impl ToolsPanel {
                         continue;
                     }
 
-                    let src_pixel = unsafe { &*src_ptr }.get_pixel(sx as u32, sy as u32);
+                    let src_pixel = source.get_pixel(sx as u32, sy as u32);
                     let sr = src_pixel.0[0] as f32 / 255.0;
                     let sg = src_pixel.0[1] as f32 / 255.0;
                     let sb = src_pixel.0[2] as f32 / 255.0;
@@ -110,7 +104,7 @@ impl ToolsPanel {
         let distance = (dx * dx + dy * dy).sqrt();
 
         if distance < 0.1 {
-            return self.clone_stamp_circle(canvas_state, start, offset);
+            return self.clone_stamp_dab(canvas_state, start, offset);
         }
 
         let steps = distance.ceil() as usize;
@@ -125,7 +119,7 @@ impl ToolsPanel {
                 && y >= 0.0
                 && (y as u32) < canvas_state.height
             {
-                dirty = dirty.union(self.clone_stamp_circle(canvas_state, (x, y), offset));
+                dirty = dirty.union(self.clone_stamp_dab(canvas_state, (x, y), offset));
             }
         }
         dirty
@@ -495,5 +489,49 @@ impl ToolsPanel {
                 (max_y + 2).min(height) as f32,
             ),
         )
+    }
+}
+
+#[cfg(test)]
+mod clone_stamp_tests {
+    use super::*;
+
+    #[test]
+    fn footprints_and_commit_ignore_previous_brush_blend() {
+        for (tip, corner, vertical) in [
+            (CloneTip::Circle, false, true),
+            (CloneTip::Square, true, true),
+            (CloneTip::Oval, false, false),
+            (CloneTip::Diamond, false, true),
+        ] {
+            let mut t = ToolsPanel {
+                active_tool: Tool::CloneStamp,
+                ..Default::default()
+            };
+            t.clone_stamp_state.tip = tip;
+            t.properties.size = 9.;
+            t.properties.hardness = 1.;
+            t.properties.anti_aliased = false;
+            t.properties.blending_mode = BlendMode::Multiply;
+            let mut s = CanvasState::new(32, 16);
+            let ink = Rgba([255, 20, 10, 255]);
+            for y in 0..16 {
+                for x in 0..32 {
+                    *s.layers[0].pixels.get_pixel_mut(x, y) =
+                        if x < 16 { ink } else { Rgba([0, 0, 0, 255]) };
+                }
+            }
+            s.preview_layer = Some(TiledImage::new(32, 16));
+            t.clone_stamp_dab(&mut s, (24.5, 8.5), Vec2::new(-16., 0.));
+            let preview = s.preview_layer.as_ref().unwrap();
+            assert_eq!(preview.get_pixel(27, 12)[3] > 0, corner);
+            assert_eq!(preview.get_pixel(24, 12)[3] > 0, vertical);
+            assert_eq!(
+                preview.get_pixel(26, 11)[3] > 0,
+                matches!(tip, CloneTip::Circle | CloneTip::Square)
+            );
+            t.commit_bezier_to_layer(&mut s, [0.; 4]);
+            assert_eq!(*s.layers[0].pixels.get_pixel(24, 8), ink);
+        }
     }
 }

@@ -1957,6 +1957,8 @@ impl Canvas {
         let active_tool_for_cursor = tools.as_ref().map(|t| t.active_tool);
         // Extract line tool pan-handle state for cursor icon
         // Extract brush cursor info before tools ref is consumed
+        let clone_cursor = tools.as_ref().filter(|t| t.active_tool == crate::components::tools::Tool::CloneStamp)
+            .map(|t| t.clone_stamp_state.clone());
         // (size, clone_source, is_circle, mask_data_for_cursor, rotation_deg)
         let brush_cursor_info: Option<(
             f32,
@@ -2000,7 +2002,9 @@ impl Canvas {
                     // For fixed rotation, pass angle to cursor; for random, 0 (no preview)
                     let cursor_rotation = t.brush_cursor_transform().angle;
                     Some((
-                        if t.active_tool == Tool::Liquify {
+                        if t.active_tool == Tool::CloneStamp {
+                            t.properties.size
+                        } else if t.active_tool == Tool::Liquify {
                             t.liquify_state.diameter
                         } else {
                             t.pressure_size()
@@ -2866,6 +2870,19 @@ impl Canvas {
                 let screen_cy = image_rect.min.y + canvas_y * self.zoom;
                 let screen_radius = (brush_size / 2.0) * self.zoom;
 
+                let stamp_outline = |centre: Pos2, stroke: egui::Stroke| {
+                    use crate::components::tools::CloneTip;
+                    let r = screen_radius;
+                    match clone_cursor.as_ref().map(|c| c.tip).unwrap_or_default() {
+                        CloneTip::Circle => painter.circle_stroke(centre, r, stroke),
+                        CloneTip::Square => painter.rect_stroke(egui::Rect::from_center_size(centre, egui::Vec2::splat(2.*r)), 0, stroke, egui::StrokeKind::Middle),
+                        CloneTip::Oval => painter.add(egui::Shape::ellipse_stroke(centre, egui::vec2(r, r*0.5), stroke)),
+                        CloneTip::Diamond => painter.add(egui::Shape::closed_line(vec![
+                            centre + egui::vec2(r,0.), centre + egui::vec2(0.,r),
+                            centre - egui::vec2(r,0.), centre - egui::vec2(0.,r),
+                        ], stroke)),
+                    }
+                };
                 // Draw brush outline — circle for circle tip, texture overlay for image tips
                 if screen_radius > 1.5 {
                     if is_circle_tip {
@@ -2887,16 +2904,8 @@ impl Canvas {
                                 egui::Stroke::new(0.75, Color32::from_white_alpha(225)),
                             )
                         };
-                        painter.circle_stroke(
-                            Pos2::new(screen_cx, screen_cy),
-                            screen_radius,
-                            stroke_outer,
-                        );
-                        painter.circle_stroke(
-                            Pos2::new(screen_cx, screen_cy),
-                            screen_radius,
-                            stroke_inner,
-                        );
+                        stamp_outline(Pos2::new(screen_cx, screen_cy), stroke_outer);
+                        stamp_outline(Pos2::new(screen_cx, screen_cy), stroke_inner);
                     } else if let Some((mask_data, mask_sz, revision)) = mask_info {
                         // Image tip ÔÇö overlay the mask shape twice (white + black)
                         // for visibility on any background colour.
@@ -3136,6 +3145,16 @@ impl Canvas {
                 }
 
                 // Draw clone stamp source crosshair
+                let clone_source = clone_cursor.as_ref().and_then(|stamp| {
+                    let here = Pos2::new(canvas_x, canvas_y);
+                    if stamp.offset_locked {
+                        stamp.offset.map(|offset| here + offset)
+                    } else if ui.input(|i| i.modifiers.alt) {
+                        Some(here)
+                    } else {
+                        clone_source
+                    }
+                });
                 if let Some(src) = clone_source {
                     let src_sx = image_rect.min.x + src.x * self.zoom;
                     let src_sy = image_rect.min.y + src.y * self.zoom;
@@ -3156,21 +3175,9 @@ impl Canvas {
                         ],
                         src_stroke,
                     );
-                    // Also draw source brush circle if painting
+                    // Also draw source brush footprint
                     if is_painting && screen_radius > 1.5 {
-                        // Compute current offset
-                        let offset_x = src.x - canvas_x;
-                        let offset_y = src.y - canvas_y;
-                        let src_brush_cx = image_rect.min.x + (canvas_x + offset_x) * self.zoom;
-                        let src_brush_cy = image_rect.min.y + (canvas_y + offset_y) * self.zoom;
-                        painter.circle_stroke(
-                            Pos2::new(src_brush_cx, src_brush_cy),
-                            screen_radius,
-                            egui::Stroke::new(
-                                1.0,
-                                Color32::from_rgba_unmultiplied(255, 100, 100, 120),
-                            ),
-                        );
+                        stamp_outline(Pos2::new(src_sx, src_sy), src_stroke);
                     }
                 }
             }
