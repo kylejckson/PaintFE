@@ -267,6 +267,16 @@ macOS builds are available on the [releases page](https://github.com/kylejckson/
 
 FE is the periodic table symbol for iron. It's built in Rust. That's the joke. Call it whatever acronym you want.
 
+## Ecosystem Partner
+
+<p>
+  <a href="https://go.open-design.ai/?utm_source=affiliate&amp;utm_medium=creator&amp;utm_campaign=affiliate_evergreen&amp;utm_content=aff_045&amp;ref=2b372da6ee5c4b8789781474e2f00d49" target="_blank" rel="noopener noreferrer">
+    <img src="docs/opendesign-go-logo.png" alt="OpenDesign Go" width="220">
+  </a>
+</p>
+
+- **[OpenDesign Go](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_045&ref=2b372da6ee5c4b8789781474e2f00d49)** (by the 110k+ star [OpenDesign](https://github.com/nexu-io/open-design) team): Looking for a collaborative AI design workspace or unified model API alongside local pixel editing in PaintFE? OpenDesign Go provides a single OpenAI-compatible API key for 100+ flagship text, coding, and image/video models (including Claude, GPT, Gemini, DeepSeek, Seedream, and Nano Banana) with unlimited Workspace seats and Zero Data Retention.
+
 ## License
 
 [MIT](LICENSE.md). Bundled font licenses and screenshot credits accompany their respective assets.
