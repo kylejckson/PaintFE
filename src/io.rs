@@ -2088,20 +2088,23 @@ fn encode_static_webp<W: Write>(
 ) -> Result<(), ImageError> {
     validate_webp_dimensions(image.width(), image.height())?;
     let encoder = webp::Encoder::from_rgba(image.as_raw(), image.width(), image.height());
-    let bytes = encoder
-        .encode_simple(
-            lossless,
-            if lossless {
-                75.0
-            } else {
-                quality.clamp(1, 100) as f32
-            },
-        )
-        .map_err(|error| {
-            ImageError::IoError(std::io::Error::other(format!(
-                "WebP encoding failed: {error:?}"
-            )))
-        })?;
+    let bytes = if lossless {
+        // libwebp otherwise discards the RGB values of fully transparent pixels.
+        let mut config = webp::WebPConfig::new()
+            .map_err(|_| ImageError::IoError(std::io::Error::other("WebP config init failed")))?;
+        config.lossless = 1;
+        config.quality = 75.0;
+        config.alpha_compression = 0;
+        config.exact = 1;
+        encoder.encode_advanced(&config)
+    } else {
+        encoder.encode_simple(false, quality.clamp(1, 100) as f32)
+    }
+    .map_err(|error| {
+        ImageError::IoError(std::io::Error::other(format!(
+            "WebP encoding failed: {error:?}"
+        )))
+    })?;
     writer.write_all(&bytes)?;
     Ok(())
 }
