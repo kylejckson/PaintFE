@@ -1588,6 +1588,37 @@ impl PreparedExportImage {
     }
 }
 
+pub(crate) fn prepare_raster_save(
+    state: &CanvasState,
+    options: export::ExportOptions,
+) -> PreparedExportImage {
+    // Blending with a transparent background discards RGB at zero alpha.
+    // Export the stored pixels when no layer compositing is needed.
+    let preserves_rgba = match options.format {
+        SaveFormat::Png => matches!(
+            options.png.mode,
+            export::png::Mode::Automatic | export::png::Mode::Rgba
+        ),
+        SaveFormat::Webp => options.webp_lossless,
+        _ => false,
+    };
+    if preserves_rgba
+        && let [layer] = state.layers.as_slice()
+        && state.layer_effectively_visible(0)
+        && matches!(layer.content, LayerContent::Raster)
+        && layer.pixel_format == PixelFormat::RgbaU8
+        && !layer.hdr_metadata.enabled
+        && layer.opacity == 1.0
+        && layer.blend_mode == BlendMode::Normal
+        && layer.mask.is_none()
+        && (state.preview_layer.is_none() || state.preview_clear_pending)
+        && (layer.pixels.width, layer.pixels.height) == (state.width, state.height)
+    {
+        return PreparedExportImage::Rgba8(layer.pixels.to_rgba_image());
+    }
+    prepare_export_image(state)
+}
+
 pub fn prepare_export_image(state: &CanvasState) -> PreparedExportImage {
     if let Some(deep_adjusted) = adjusted_deep_export(state) {
         return deep_adjusted;
@@ -2088,20 +2119,23 @@ fn encode_static_webp<W: Write>(
 ) -> Result<(), ImageError> {
     validate_webp_dimensions(image.width(), image.height())?;
     let encoder = webp::Encoder::from_rgba(image.as_raw(), image.width(), image.height());
-    let bytes = encoder
-        .encode_simple(
-            lossless,
-            if lossless {
-                75.0
-            } else {
-                quality.clamp(1, 100) as f32
-            },
-        )
-        .map_err(|error| {
-            ImageError::IoError(std::io::Error::other(format!(
-                "WebP encoding failed: {error:?}"
-            )))
-        })?;
+    let bytes = if lossless {
+        // libwebp otherwise discards the RGB values of fully transparent pixels.
+        let mut config = webp::WebPConfig::new()
+            .map_err(|_| ImageError::IoError(std::io::Error::other("WebP config init failed")))?;
+        config.lossless = 1;
+        config.quality = 75.0;
+        config.alpha_compression = 0;
+        config.exact = 1;
+        encoder.encode_advanced(&config)
+    } else {
+        encoder.encode_simple(false, quality.clamp(1, 100) as f32)
+    }
+    .map_err(|error| {
+        ImageError::IoError(std::io::Error::other(format!(
+            "WebP encoding failed: {error:?}"
+        )))
+    })?;
     writer.write_all(&bytes)?;
     Ok(())
 }

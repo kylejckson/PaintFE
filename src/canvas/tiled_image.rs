@@ -44,7 +44,7 @@ impl TiledImage {
         img
     }
 
-    /// Import from a flat `RgbaImage`.  Only non-transparent chunks are stored.
+    /// Import from a flat `RgbaImage`. Chunks with all RGBA bytes zero stay sparse.
     /// Chunk conversion is parallelised with rayon for faster import of large images.
     pub fn from_rgba_image(src: &RgbaImage) -> Self {
         let width = src.width();
@@ -78,12 +78,9 @@ impl TiledImage {
                         .copy_from_slice(&src_raw[src_start..src_start + byte_len]);
 
                     if !has_content {
-                        for lx in 0..cw as usize {
-                            if chunk_data[dst_start + lx * 4 + 3] != 0 {
-                                has_content = true;
-                                break;
-                            }
-                        }
+                        has_content = src_raw[src_start..src_start + byte_len]
+                            .iter()
+                            .any(|&value| value != 0);
                     }
                 }
 

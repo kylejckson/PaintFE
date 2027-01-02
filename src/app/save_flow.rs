@@ -236,7 +236,13 @@ impl PaintFEApp {
                     .collect(),
                 project.canvas_state.resolution,
             ), project.has_editable_structure() || project.drops_resolution(action.format)),
-            _ => (SavePayload::Image(crate::io::prepare_export_image(&project.canvas_state), project.canvas_state.resolution), project.has_editable_structure() || project.drops_resolution(action.format)),
+            _ => (
+                SavePayload::Image(
+                    crate::io::prepare_raster_save(&project.canvas_state, action.options),
+                    project.canvas_state.resolution,
+                ),
+                project.has_editable_structure() || project.drops_resolution(action.format),
+            ),
         };
         let project_id = project.id;
         self.save_jobs.insert(

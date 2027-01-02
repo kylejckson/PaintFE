@@ -37,6 +37,39 @@ fn arg(s: &str) -> &std::ffi::OsStr {
 }
 
 #[test]
+fn cli_lossless_webp_preserves_rgb_under_transparency() {
+    let fixture = Fixture::new();
+    let input = fixture.0.join("hidden.png");
+    let output = fixture.0.join("hidden.webp");
+    let source = image::RgbaImage::from_fn(96, 64, |x, y| {
+        let alpha = if y < 32 {
+            255
+        } else {
+            [0, 64, 128, 192][((x / 12) % 4) as usize]
+        };
+        image::Rgba([220, 35, 25, alpha])
+    });
+    source.save(&input).unwrap();
+    let result = fixture.run(&[
+        arg("--input"),
+        input.as_os_str(),
+        arg("--output"),
+        output.as_os_str(),
+    ]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    // Decode the saved file directly: compositing would hide the RGB at alpha zero.
+    let decoded = image::open(output).unwrap().to_rgba8();
+    assert_eq!(decoded.dimensions(), source.dimensions());
+    for (x, y, expected) in source.enumerate_pixels() {
+        assert_eq!(decoded.get_pixel(x, y), expected, "pixel ({x}, {y})");
+    }
+}
+
+#[test]
 fn cli_redirected_unicode_output_and_errors_remain_separate_utf8_streams() {
     let fixture = Fixture::new();
     let source = fixture.image("пример image.png");

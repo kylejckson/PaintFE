@@ -21,6 +21,107 @@ fn action(path: PathBuf, format: SaveFormat) -> SaveAction {
 }
 
 #[test]
+fn quick_save_preserves_hidden_rgb_in_lossless_raster_files() {
+    use crate::canvas::CHUNK_SIZE;
+    use image::{Rgba, RgbaImage};
+
+    let mut app = app();
+    let root = directory();
+    let input = root.join("source.png");
+    let mut source = RgbaImage::new(2 * CHUNK_SIZE + 1, 1);
+    source.put_pixel(0, 0, Rgba([12, 34, 56, 128]));
+    source.put_pixel(1, 0, Rgba([220, 35, 25, 0]));
+    source.put_pixel(2, 0, Rgba([80, 60, 40, 0]));
+    source.put_pixel(CHUNK_SIZE, 0, Rgba([25, 35, 220, 0]));
+    source.save(&input).unwrap();
+    let mut state = crate::io::load_image_sync(&input).unwrap();
+
+    // Export current pixels, including an explicit clear of imported hidden RGB.
+    let clear = Rgba([0; 4]);
+    state.layers[0].pixels.put_pixel(2, 0, clear);
+    source.put_pixel(2, 0, clear);
+    assert!(state.layers[0].pixels.get_chunk(2, 0).is_none());
+    app.projects[0].canvas_state = state;
+
+    for format in [SaveFormat::Png, SaveFormat::Webp] {
+        let path = root.join(format!("export.{}", format.extension()));
+        app.projects[0].file_handler.current_path = Some(path.clone());
+        app.projects[0].file_handler.last_export_options.format = format;
+        app.handle_save(0.0);
+        wait(&mut app, &egui::Context::default());
+        let decoded = image::open(path).unwrap().to_rgba8();
+        assert_eq!(decoded.dimensions(), source.dimensions());
+        for (x, y, expected) in source.enumerate_pixels() {
+            assert_eq!(decoded.get_pixel(x, y), expected, "{format:?} ({x}, {y})");
+        }
+    }
+
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn single_raster_save_uses_compositing_when_needed() {
+    use crate::io::export::{ExportOptions, png};
+    use image::Rgba;
+
+    fn exported_pixel(state: &CanvasState, options: ExportOptions) -> Rgba<u8> {
+        let crate::io::PreparedExportImage::Rgba8(image) =
+            crate::io::prepare_raster_save(state, options)
+        else {
+            panic!("expected 8-bit RGBA");
+        };
+        *image.get_pixel(0, 0)
+    }
+
+    let mut state = CanvasState::new(1, 1);
+    let png = ExportOptions::default();
+    let hidden_red = Rgba([220, 35, 25, 0]);
+    state.layers[0].pixels.put_pixel(0, 0, hidden_red);
+    for options in [
+        ExportOptions {
+            format: SaveFormat::Jpeg,
+            ..png
+        },
+        ExportOptions {
+            format: SaveFormat::Webp,
+            webp_lossless: false,
+            ..png
+        },
+        ExportOptions {
+            png: png::PngOptions {
+                mode: png::Mode::Rgb,
+                ..png.png
+            },
+            ..png
+        },
+    ] {
+        assert_eq!(exported_pixel(&state, options), Rgba([0; 4]));
+    }
+
+    let red = Rgba([220, 35, 25, 255]);
+    state.layers[0].pixels.put_pixel(0, 0, red);
+    state.layers[0].opacity = 0.5;
+    assert_eq!(exported_pixel(&state, png), Rgba([220, 35, 25, 127]));
+
+    state.layers[0].opacity = 1.0;
+    state.layers[0].visible = false;
+    assert_eq!(exported_pixel(&state, png), Rgba([0; 4]));
+
+    state.layers[0].visible = true;
+    state.layers[0].mask = Some(TiledImage::new_filled(1, 1, Rgba([0, 0, 0, 255])));
+    assert_eq!(exported_pixel(&state, png), Rgba([0; 4]));
+
+    state.layers[0].mask = None;
+    let blue = Rgba([25, 35, 220, 255]);
+    state.preview_layer = Some(TiledImage::new_filled(1, 1, blue));
+    assert_eq!(exported_pixel(&state, png), blue);
+
+    state.preview_layer = None;
+    state.layers.push(Layer::new("Blue".into(), 1, 1, blue));
+    assert_eq!(exported_pixel(&state, png), blue);
+}
+
+#[test]
 fn png_colour_alpha_and_palette_losses_use_the_same_options_as_the_save_job() {
     let mut app = app();
     app.projects[0].canvas_state.layers[0]
