@@ -1588,6 +1588,37 @@ impl PreparedExportImage {
     }
 }
 
+pub(crate) fn prepare_raster_save(
+    state: &CanvasState,
+    options: export::ExportOptions,
+) -> PreparedExportImage {
+    // Blending with a transparent background discards RGB at zero alpha.
+    // Export the stored pixels when no layer compositing is needed.
+    let preserves_rgba = match options.format {
+        SaveFormat::Png => matches!(
+            options.png.mode,
+            export::png::Mode::Automatic | export::png::Mode::Rgba
+        ),
+        SaveFormat::Webp => options.webp_lossless,
+        _ => false,
+    };
+    if preserves_rgba
+        && let [layer] = state.layers.as_slice()
+        && state.layer_effectively_visible(0)
+        && matches!(layer.content, LayerContent::Raster)
+        && layer.pixel_format == PixelFormat::RgbaU8
+        && !layer.hdr_metadata.enabled
+        && layer.opacity == 1.0
+        && layer.blend_mode == BlendMode::Normal
+        && layer.mask.is_none()
+        && (state.preview_layer.is_none() || state.preview_clear_pending)
+        && (layer.pixels.width, layer.pixels.height) == (state.width, state.height)
+    {
+        return PreparedExportImage::Rgba8(layer.pixels.to_rgba_image());
+    }
+    prepare_export_image(state)
+}
+
 pub fn prepare_export_image(state: &CanvasState) -> PreparedExportImage {
     if let Some(deep_adjusted) = adjusted_deep_export(state) {
         return deep_adjusted;
